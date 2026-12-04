@@ -126,6 +126,13 @@ again on exit:
 ⚠ Spends buyer and reseller (test) credit; `old-connector` runs `purchase-order.test.sh`,
 which wipes the buyer's and reseller's earlier orders.
 
+## connector-retry.test.sh
+
+Tests the Partner Connector against a local stand-in for the Hub on the dev WHMCS host.
+The 20 cases cover connection failures, gateway errors, interrupted responses, the
+60-second request budget, and which operations can be retried. The suite places no real
+orders. Set `PARTNER_REPO` to test a specific connector checkout.
+
 ## refund.test.sh — partner refunds
 
 **`refund.test.sh [scenario ...]`** — runs the scenarios of `refund.test.php` on the dev box.
