@@ -3,6 +3,7 @@
 namespace WHMCS\Module\Addon\VpnHoodPartnerHub;
 
 use WHMCS\Database\Capsule;
+use WHMCS\Module\Server\VpnHoodStore\ApiService;
 
 require_once __DIR__ . '/LowCreditAlert.php';
 require_once __DIR__ . '/RefundPolicy.php';
@@ -16,6 +17,12 @@ require_once __DIR__ . '/RefundPolicy.php';
 class PartnerRepository
 {
     public const DEFAULT_LOG_RETENTION_DAYS = 90;
+
+    /** The access server's brands each partner has been granted. */
+    public const BRANDS_TABLE = 'mod_vpnhood_partner_brands';
+    public const MAX_BRAND_ID_LENGTH = 40;
+
+    private ?array $brandCatalog = null;
 
     /** Fetch addon settings (stored by WHMCS in tbladdonmodules). */
     public function settings(): array
@@ -34,6 +41,10 @@ class PartnerRepository
             'logRetentionDays'   => ctype_digit(trim((string) ($rows['PartnerLogRetentionDays'] ?? '')))
                 ? max(1, (int) $rows['PartnerLogRetentionDays']) : self::DEFAULT_LOG_RETENTION_DAYS,
             'lowCreditThreshold' => LowCreditAlert::threshold($rows['LowCreditThreshold'] ?? null),
+            // Compatibility label for the provider's apps before the access manager exposes its default brand.
+            'ownBrandName'       => trim((string) ($rows['OwnBrandName'] ?? '')) !== ''
+                ? trim((string) $rows['OwnBrandName'])
+                : (string) Capsule::table('tblconfiguration')->where('setting', 'CompanyName')->value('value'),
         ];
     }
 
@@ -102,10 +113,13 @@ class PartnerRepository
         ]);
     }
 
-    /** Delete a partner and all of its product mappings, purchase records and logs. */
+    /** Delete a partner and all of its product mappings, brands, purchase records and logs. */
     public function deletePartner(int $id): void
     {
         Capsule::table('mod_vpnhood_partner_products')->where('partner_id', $id)->delete();
+        if ($this->hasBrands()) {
+            Capsule::table(self::BRANDS_TABLE)->where('partner_id', $id)->delete();
+        }
         if (Capsule::schema()->hasTable(PurchaseRepository::TABLE)) {
             Capsule::table(PurchaseRepository::TABLE)->where('partner_id', $id)->delete();
         }
@@ -121,6 +135,82 @@ class PartnerRepository
             'updated_at'      => date('Y-m-d H:i:s'),
         ]);
         return $secret;
+    }
+
+    // -- Brands ---------------------------------------------------------------
+
+    public function createBrandsTable(): void
+    {
+        if (Capsule::schema()->hasTable(self::BRANDS_TABLE)) {
+            return;
+        }
+        Capsule::schema()->create(self::BRANDS_TABLE, function ($table) {
+            $table->increments('id');
+            $table->integer('partner_id')->unsigned();
+            $table->string('brand_id', self::MAX_BRAND_ID_LENGTH);
+            $table->timestamp('created_at')->nullable();
+            // Named explicitly, as the purchases' indexes are.
+            $table->unique(['partner_id', 'brand_id'], 'vhbrand_partner_brand');
+        });
+    }
+
+    /**
+     * An install activated before brands adds the table by hand (see the addon's README).
+     */
+    public function hasBrands(): bool
+    {
+        return Capsule::schema()->hasTable(self::BRANDS_TABLE);
+    }
+
+    public function supportsBrands(): bool
+    {
+        return $this->hasBrands() && Capsule::schema()->hasColumn(PurchaseRepository::TABLE, 'brand_id');
+    }
+
+    /** @return array{names: array, defaultBrandId: ?string} */
+    public function brandCatalog(): array
+    {
+        if (!$this->supportsBrands()) {
+            return ['names' => [], 'defaultBrandId' => null];
+        }
+        try {
+            return $this->brandCatalog ??= (new ApiService())->getBrandCatalog();
+        } catch (\Throwable $e) {
+            logModuleCall('vpnhoodpartnerhub', 'brands', '', $e->getMessage());
+            throw new ApiException('The access manager brands are temporarily unavailable.', 503, 'brands_unavailable');
+        }
+    }
+
+    /** @return string[] the brand ids this partner holds, oldest first */
+    public function partnerBrandIds(int $partnerId): array
+    {
+        if (!$this->hasBrands()) {
+            return [];
+        }
+        return Capsule::table(self::BRANDS_TABLE)->where('partner_id', $partnerId)->orderBy('id')
+            ->pluck('brand_id')->map(fn ($id) => (string) $id)->all();
+    }
+
+    public function partnerHasBrand(int $partnerId, string $brandId): bool
+    {
+        return $this->hasBrands() && Capsule::table(self::BRANDS_TABLE)
+            ->where('partner_id', $partnerId)->where('brand_id', $brandId)->exists();
+    }
+
+    /** Grant an existing brand. A duplicate grant has no effect even when two admins race. */
+    public function assignBrand(int $partnerId, string $brandId): void
+    {
+        Capsule::table(self::BRANDS_TABLE)->insertOrIgnore([
+            'partner_id' => $partnerId,
+            'brand_id'   => $brandId,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    /** Its keys already sold keep the brand; the partner just can't order it any more. */
+    public function unassignBrand(int $partnerId, string $brandId): void
+    {
+        Capsule::table(self::BRANDS_TABLE)->where('partner_id', $partnerId)->where('brand_id', $brandId)->delete();
     }
 
     // -- Product mappings ---------------------------------------------------
@@ -256,6 +346,11 @@ class PartnerRepository
     public function productAllowsMultipleQuantities(int $productId): bool
     {
         return (bool) Capsule::table('tblproducts')->where('id', $productId)->value('allowqty');
+    }
+
+    public function productUsesVpnHoodStore(int $productId): bool
+    {
+        return Capsule::table('tblproducts')->where('id', $productId)->value('servertype') === 'vpnhoodstore';
     }
 
     public function addProductMapping(int $partnerId, array $data): void

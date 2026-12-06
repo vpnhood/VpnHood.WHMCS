@@ -80,13 +80,20 @@ try {
     }
     ok('connector sees the new product over the live Hub API');
 
+    // the brand the admin page opens on: the provider's default when the Hub grants it
+    $catalog = $hub->brands();
+    $brands = vpnhoodpartnerconfig_brands($catalog);
+    $defaultBrandId = (string) ($catalog['defaultBrandId'] ?? '');
+    $brandId = isset($brands[$defaultBrandId]) ? $defaultBrandId : (string) array_key_first($brands);
+    ok("syncing for brand '$brandId' (" . ($brands[$brandId] ?? '?') . ')');
+
     // --------------------------------------------------------------- run sync
     // Tick the missing one, one that already exists, and one never offered.
-    $existingRefs = array_keys(array_intersect_key(vpnhoodpartnerconfig_localProductsByRef(), $upstream));
+    $existingRefs = array_keys(array_intersect_key(vpnhoodpartnerconfig_localProductsByRef($brandId, $defaultBrandId), $upstream));
     $alreadyRef = $existingRefs[0] ?? '';
     $selected = array_values(array_filter([PROBE_REF, $alreadyRef, 'zz-not-offered']));
 
-    $result = vpnhoodpartnerconfig_syncProducts($upstream, $selected, $groupId);
+    $result = vpnhoodpartnerconfig_syncProducts($upstream, $selected, $groupId, $brands, $brandId, $defaultBrandId);
 
     if (count($result['created']) === 1) {
         ok('sync created exactly 1 product');
@@ -116,6 +123,9 @@ try {
     } else {
         bad("wiring wrong: servertype={$p['servertype']}, configoption1={$p['configoption1']}");
     }
+    $p['configoption2'] === $brandId
+        ? ok("product sells the synced brand '$brandId'")
+        : bad("wrong brand: configoption2='{$p['configoption2']}', expected '$brandId'");
 
     (int) $p['hidden'] === 1
         ? ok('product created hidden — it cannot be sold before it is priced')
@@ -160,7 +170,7 @@ try {
         : bad('needsPricing() did not flag an unpriced product');
 
     // ------------------------------------------------ re-run must be a no-op
-    $again = vpnhoodpartnerconfig_syncProducts($upstream, [PROBE_REF], $groupId);
+    $again = vpnhoodpartnerconfig_syncProducts($upstream, [PROBE_REF], $groupId, $brands, $brandId, $defaultBrandId);
     (count($again['created']) === 0 && $again['skipped'] === 1)
         ? ok('re-running the sync creates nothing (idempotent)')
         : bad('second run was not a no-op: ' . json_encode($again));

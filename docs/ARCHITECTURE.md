@@ -52,6 +52,7 @@ in the order `_ConfigOptions` declares them:
 | `configoption3` | Access Token Profile | accessTokenProfileId |
 | `configoption4` | Token Delivery Method | `0` = Normal, `1` = CSV |
 | `configoption5` | Access Token Groups | accessTokenGroupId, `0` = None |
+| `configoption6` | Brand | Manager brand ID; blank uses the project default |
 
 > **Inserting or reordering a field shifts every slot after it.** WHMCS does not migrate
 > existing rows, so any product saved under the old layout keeps its old values in the old
@@ -179,8 +180,8 @@ Turns our WHMCS into a partner-scoped wholesale API. **It adds only partner mana
 a secured API; it does not own credit or provisioning.**
 
 - `vpnhoodpartnerhub.php` — addon config, `_activate`/`_deactivate` (table create/drop),
-  `_output` (admin UI for partners + product mappings + credentials + purchases needing
-  attention).
+  `_output` (admin UI for partners + product mappings + brands + credentials + purchases
+  needing attention).
 - `api.php` — public POST/JSON endpoint. Bootstraps WHMCS via `init.php`, authenticates,
   dispatches, logs; sends `X-Vpnhood-Hub-Features` on every response.
 - `hooks.php` — the daily API-log prune, a recurring key's first-term day (`PreModuleCreate`,
@@ -226,6 +227,12 @@ mod_vpnhood_partner_products
   pricing (PartnerRepository::productBillingCycleMonths), and enabled defaults to 1.
   The columns remain in the schema/API for forward compatibility.
 
+mod_vpnhood_partner_brands
+  id, partner_id (→ mod_vpnhood_partners.id), brand_id (the access server's brand), created_at
+  UNIQUE(partner_id, brand_id) — a brand may be granted to any number of partners
+  getBrands lists only the partner's grants that still exist in the Manager project.
+  Names and the default brand identity come from the Manager.
+
 mod_vpnhood_partner_log
   id, partner_id, action, remote_ip, http_status, request, response, created_at
   No delivered key: PartnerRepository::log masks every accessCode and csv batch in a body.
@@ -236,7 +243,7 @@ mod_vpnhood_partner_log
 mod_vpnhood_partner_purchases
   id, partner_id, client_id,
   idempotency_key (nullable, ascii_bin), customer_reference (≤191, nullable),
-  product_id, billing_cycle            — the request that bought it
+  product_id, billing_cycle, brand_id  — brand chosen for the purchase (null on older default purchases)
   order_id, invoice_id, service_id     — once AddOrder ran
   state, last_error, created_at, updated_at
   UNIQUE(partner_id, idempotency_key), UNIQUE(order_id), INDEX(partner_id, customer_reference), INDEX(state)
@@ -250,7 +257,11 @@ quantity N is N rows). `state` is the last step whose result is **confirmed**:
 `created → ordered → paid → provisioned → delivered`, or `rolled_back`, `needs_reconciliation`.
 `_activate` creates the table (`PurchaseRepository::createTable()`). The index names are
 explicit because Laravel's generated ones exceed MariaDB's 64 characters; a creation that fails
-midway drops the table so the next activation starts over.
+midway drops the table so the next activation starts over. At provisioning, `_CreateAccount`
+looks up the Hub purchase by the service's order ID and uses its chosen brand. Historical
+Hub purchases without a brand keep the Manager project default. Direct orders use the product's
+Brand setting. On a Hub before the schema upgrade, omitted-brand orders continue through the
+legacy path. The addon's README documents the database update and existing partners' default grants.
 
 ## Request lifecycle — `order` action
 
@@ -339,9 +350,16 @@ request that sent it (the Hub's access-server client has no timeout) and a secon
 **`linkOrder`** binds a keyless order the admin names to a key, under the key lock: the key
 must be free (or already bound to that very order — the lost-response case, answered again),
 the order this partner's, keyless, `delivered`, with the same product, cycle and reference, its
-service Active or Suspended; then `UPDATE … SET idempotency_key WHERE … idempotency_key IS NULL`
+service Active or Suspended. The brand must also match, with an omitted brand equivalent to the
+project default. Then `UPDATE … SET idempotency_key WHERE … idempotency_key IS NULL`
 must match exactly one row (`409 already_claimed` otherwise), and the order's delivery is
 returned. It never buys; a Hub without the action answers `404`.
+
+New orders and unpaid resumes require a current grant and a brand in the Manager project before
+the Hub orders or applies credit. A non-default brand also requires the mapped product to use
+`vpnhoodstore` so the requested identity reaches the Manager. Existing paid purchases can be
+finished, linked or replayed after revocation. `orderForBrand` and `linkOrderForBrand` require
+an explicit ID and fail on older Hubs that might ignore the brand field on `order`.
 
 **Purchases needing attention** (the partner's page in the addon): `needs_reconciliation` rows,
 and rows left in a step for more than ten minutes (a keyless request that died). Both buttons

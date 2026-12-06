@@ -39,7 +39,7 @@ function vpnhoodpartnerhub_config(): array
     return [
         'name'        => 'VpnHood! Partner Hub',
         'description' => 'Wholesale partner gateway: lets external partner WHMCS installs order and provision VpnHood keys against this WHMCS using the partner\'s native credit balance.',
-        'version'     => '1.2.34',
+        'version'     => '1.2.35',
         'author'      => 'VpnHood',
         'fields'      => [
             'RequireIpAllowlist' => [
@@ -75,6 +75,13 @@ function vpnhoodpartnerhub_config(): array
                 'Size'         => '4',
                 'Description'  => 'Days the partner API log keeps each call: the partner\'s address, the request and the answer, delivered keys included. The daily cleanup deletes older calls.',
                 'Default'      => '90',
+            ],
+            'OwnBrandName' => [
+                'FriendlyName' => 'Own Brand Name',
+                'Type'         => 'text',
+                'Size'         => '30',
+                'Description'  => 'Compatibility label for your apps before the Manager default brand is available. Leave blank for your company name.',
+                'Default'      => '',
             ],
             'LowCreditThreshold' => [
                 'FriendlyName' => 'Low Credit Alert Threshold',
@@ -137,6 +144,7 @@ function vpnhoodpartnerhub_activate(): array
         }
 
         (new PurchaseRepository())->createTable();
+        (new PartnerRepository())->createBrandsTable();
         LowCreditAlert::createTemplate();
 
         return [
@@ -157,8 +165,8 @@ function vpnhoodpartnerhub_activate(): array
  * partner credential during a routine deactivate/reactivate, breaking all connectors
  * (their stored API keys no longer matched anything). Reactivation is harmless: activate()
  * only creates tables that do not exist. To remove the module's data permanently, drop the
- * mod_vpnhood_partner_log / mod_vpnhood_partner_purchases / mod_vpnhood_partner_products /
- * mod_vpnhood_partners tables manually after uninstalling.
+ * mod_vpnhood_partner_log / mod_vpnhood_partner_purchases / mod_vpnhood_partner_brands /
+ * mod_vpnhood_partner_products / mod_vpnhood_partners tables manually after uninstalling.
  */
 function vpnhoodpartnerhub_deactivate(): array
 {
@@ -301,6 +309,26 @@ function vpnhoodpartnerhub_output(array $vars): void
                 $noticeType = 'success';
                 $action = 'edit';
                 $_REQUEST['id'] = (int) $_POST['partner_id'];
+            } elseif ($sub === 'brand_add') {
+                $partnerId = (int) $_POST['partner_id'];
+                $brandId = trim((string) ($_POST['brand_id'] ?? ''));
+                $catalog = $repo->brandCatalog();
+                if ($repo->getPartner($partnerId) === null || $catalog['defaultBrandId'] === null
+                    || !isset($catalog['names'][$brandId])) {
+                    throw new \RuntimeException('Please select an existing partner and brand.');
+                }
+                $repo->assignBrand($partnerId, $brandId);
+                $notice = 'Brand added.';
+                $noticeType = 'success';
+                $action = 'edit';
+                $_REQUEST['id'] = $partnerId;
+            } elseif ($sub === 'brand_delete') {
+                $partnerId = (int) $_POST['partner_id'];
+                $repo->unassignBrand($partnerId, (string) ($_POST['brand_id'] ?? ''));
+                $notice = 'Brand removed.';
+                $noticeType = 'success';
+                $action = 'edit';
+                $_REQUEST['id'] = $partnerId;
             } elseif ($sub === 'partner_delete') {
                 $repo->deletePartner((int) $_POST['id']);
                 $notice = 'Partner removed.';
@@ -488,7 +516,72 @@ function vpnhoodpartnerhub_renderEditForm(PartnerRepository $repo, string $modul
     echo '<button class="btn btn-success">Add Product</button>';
     echo '</form>';
 
+    vpnhoodpartnerhub_renderBrands($repo, $modulelink, $partner);
     vpnhoodpartnerhub_renderAttention($modulelink, $partner);
+}
+
+/**
+ * Every grant belongs to this partner. The same brand may also be granted to other partners.
+ */
+function vpnhoodpartnerhub_renderBrands(PartnerRepository $repo, string $modulelink, array $partner): void
+{
+    echo '<hr><h4>Brands</h4>';
+    if (!$repo->supportsBrands()) {
+        echo '<div class="alert alert-warning">This install has no brands yet: add them once with the command in'
+            . ' the addon README\'s <b>Brands</b> section.</div>';
+        return;
+    }
+    $defaultBrandId = null;
+    $names = [];
+    try {
+        $catalog = $repo->brandCatalog();
+        $defaultBrandId = $catalog['defaultBrandId'];
+        $names = $catalog['names'];
+    } catch (\Throwable $e) {
+        echo '<div class="alert alert-danger">Could not load the brands: ' . htmlspecialchars($e->getMessage()) . '</div>';
+    }
+    $held = $repo->partnerBrandIds((int) $partner['id']);
+
+    echo '<p class="help-block">The partner can order only the brands you grant here. Multiple partners may share a brand.</p>';
+    echo '<table class="table table-condensed"><thead><tr><th>Brand</th><th>Id</th><th></th></tr></thead><tbody>';
+    if ($held === []) {
+        echo '<tr><td colspan="3" class="text-muted">No brands granted.</td></tr>';
+    }
+    foreach ($held as $brandId) {
+        echo '<tr>'
+            . '<td>' . htmlspecialchars($names[$brandId] ?? '(unavailable)') . ($brandId === $defaultBrandId ? ' (project default)' : '') . '</td>'
+            . '<td><code>' . htmlspecialchars($brandId) . '</code></td>'
+            . '<td><form method="post" action="' . $modulelink . '" style="margin:0" onsubmit="return confirm('
+            . '\'Remove this brand? The keys sold with it keep it; the partner can no longer order it.\');">'
+            . vpnhoodpartnerhub_csrfField()
+            . '<input type="hidden" name="do" value="brand_delete">'
+            . '<input type="hidden" name="partner_id" value="' . (int) $partner['id'] . '">'
+            . '<input type="hidden" name="brand_id" value="' . htmlspecialchars($brandId) . '">'
+            . '<button class="btn btn-xs btn-danger">Remove</button></form></td>'
+            . '</tr>';
+    }
+    echo '</tbody></table>';
+
+    if ($defaultBrandId === null) {
+        return;
+    }
+    $available = array_diff_key($names, array_flip($held));
+    if ($available === []) {
+        echo '<p class="text-muted">This partner already has every brand in the project.</p>';
+        return;
+    }
+    echo '<form method="post" action="' . $modulelink . '" class="form-inline">';
+    echo vpnhoodpartnerhub_csrfField();
+    echo '<input type="hidden" name="do" value="brand_add"><input type="hidden" name="partner_id" value="' . (int) $partner['id'] . '">';
+    echo '<select name="brand_id" class="form-control" required>';
+    echo '<option value="">— Select a brand —</option>';
+    foreach ($available as $brandId => $name) {
+        echo '<option value="' . htmlspecialchars((string) $brandId) . '">' . htmlspecialchars($name)
+            . ((string) $brandId === $defaultBrandId ? ' (project default)' : '') . '</option>';
+    }
+    echo '</select> ';
+    echo '<button class="btn btn-success">Add Brand</button>';
+    echo '</form>';
 }
 
 /**

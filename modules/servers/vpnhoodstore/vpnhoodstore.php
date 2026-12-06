@@ -91,6 +91,7 @@ function vpnhoodstore_ConfigOptions(array $params = []): array {
                 "Description" => "Optional (If this product is for resellers only, it is better to select the Reseller option so that it can be separated in the Manager panel.)" . $scalingNotice,
                 "Default" => "",
             ],
+            "brandId" => vpnhoodstore_brandOption($apiService, $params), // configoption6
         ];
     }
     catch (Exception $e) {
@@ -103,6 +104,34 @@ function vpnhoodstore_ConfigOptions(array $params = []): array {
             ],
         ];
     }
+}
+
+/** Keep the other settings editable, including any saved brand, while the Manager catalog is unavailable. */
+function vpnhoodstore_brandOption(ApiService $apiService, array $params): array {
+    $description = 'Choose the brand of the keys this product sells. Leave blank to use the project default.';
+    $options = ['' => 'Project default'];
+    try {
+        $catalog = $apiService->getBrandCatalog();
+        $options += $catalog['names'];
+    } catch (Exception $e) {
+        logModuleCall('vpnhoodstore', 'brands', '', $e->getMessage());
+        $description .= ' The brand list is temporarily unavailable.';
+    }
+
+    $productId = (int) ($params['pid'] ?? ($_REQUEST['id'] ?? 0));
+    $savedBrand = (string) ($params['configoption6'] ?? ($productId > 0
+        ? Capsule::table('tblproducts')->where('id', $productId)->value('configoption6') : ''));
+    if ($savedBrand !== '' && !isset($options[$savedBrand])) {
+        $options[$savedBrand] = 'Configured brand (unavailable)';
+    }
+
+    return [
+        'FriendlyName' => 'Brand',
+        'Type' => 'dropdown',
+        'Options' => $options,
+        'Description' => $description,
+        'Default' => '',
+    ];
 }
 
 /** Render a Bootstrap alert box for a product-config notice. */
@@ -153,8 +182,12 @@ function vpnhoodstore_CreateAccount(array $params): string {
             'customerId'           => (string)$params['userid'],
             'expirationTime'       => $expirationTime,
             'orderId'              => (string)$params['model']['orderid'],
-            'shopId'               => 'WHMCS'
+            'shopId'               => 'WHMCS',
         ];
+        $brandId = vpnhoodstore_orderBrandId((int) $params['model']['orderid'], (string) ($params['configoption6'] ?? ''));
+        if ($brandId !== null) {
+            $createParams['brandId'] = $brandId;
+        }
 
         if (Helper::isCsvTokenDelivery((int)$params['configoption4'], $count, (int)$params['model']->product->allowqty)) {
             Helper::createAccessTokenList($createParams);
@@ -308,6 +341,23 @@ function vpnhoodstore_partnerOrderId(array $params): string {
     catch (Throwable $e) {
         return '';
     }
+}
+
+/**
+ * Hub orders follow the brand on the purchase; old Hub purchases with no brand keep the project default.
+ * Direct orders use the product's setting. Omitting brandId lets the access manager apply the project default.
+ */
+function vpnhoodstore_orderBrandId(int $orderId, string $productBrandId): ?string {
+    $schema = Capsule::schema();
+    $brandId = $productBrandId;
+    if ($schema->hasTable('mod_vpnhood_partner_purchases')) {
+        $columns = $schema->hasColumn('mod_vpnhood_partner_purchases', 'brand_id') ? ['brand_id'] : ['id'];
+        $purchase = Capsule::table('mod_vpnhood_partner_purchases')->where('order_id', $orderId)->first($columns);
+        if ($purchase !== null) {
+            $brandId = (string) ($purchase->brand_id ?? '');
+        }
+    }
+    return $brandId !== '' ? $brandId : null;
 }
 
 /**

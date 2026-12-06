@@ -69,4 +69,34 @@ class ApiService
         $accessTokenGroups = ($this->client)("/projects/{$this->projectId}/access-key-groups", 'GET');
         return json_decode($accessTokenGroups);
     }
+
+    public function getBrands(): array{
+        $brands = ($this->client)("/projects/{$this->projectId}/brands", 'GET');
+        $decoded = json_decode($brands, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded)) {
+            throw new \UnexpectedValueException('The access manager returned an invalid brands list.');
+        }
+        return $decoded;
+    }
+
+    /** @return array{names: array, defaultBrandId: ?string} */
+    public function getBrandCatalog(): array
+    {
+        $names = [];
+        $defaultBrandId = null;
+        foreach ($this->getBrands() as $brand) {
+            $id = (string) ($brand->brandId ?? '');
+            if ($id === '' || !isset($brand->brandName) || isset($names[$id])) {
+                throw new \UnexpectedValueException('The access manager returned an invalid brand.');
+            }
+            $names[$id] = (string) $brand->brandName;
+            if (($brand->isDefault ?? false) === true) {
+                if ($defaultBrandId !== null) {
+                    throw new \UnexpectedValueException('The access manager returned more than one default brand.');
+                }
+                $defaultBrandId = $id;
+            }
+        }
+        return ['names' => $names, 'defaultBrandId' => $defaultBrandId];
+    }
 }

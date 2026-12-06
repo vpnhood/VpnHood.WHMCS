@@ -63,6 +63,7 @@ class PurchaseRepository
             $table->string('customer_reference', self::MAX_REFERENCE_LENGTH)->nullable();
             $table->integer('product_id')->unsigned();
             $table->string('billing_cycle', 32);
+            $table->string('brand_id', PartnerRepository::MAX_BRAND_ID_LENGTH)->nullable();
             $table->integer('order_id')->unsigned()->nullable();
             $table->integer('invoice_id')->unsigned()->nullable();
             $table->integer('service_id')->unsigned()->nullable();
@@ -138,10 +139,11 @@ class PurchaseRepository
         return $row ? (array) $row : null;
     }
 
-    public function create(array $partner, ?string $key, string $reference, int $productId, string $billingCycle): array
+    public function create(array $partner, ?string $key, string $reference, int $productId, string $billingCycle,
+        ?string $brandId): array
     {
         $now = date('Y-m-d H:i:s');
-        $id = Capsule::table(self::TABLE)->insertGetId([
+        $row = [
             'partner_id'         => (int) $partner['id'],
             'client_id'          => (int) $partner['client_id'],
             'idempotency_key'    => $key,
@@ -151,7 +153,12 @@ class PurchaseRepository
             'state'              => self::CREATED,
             'created_at'         => $now,
             'updated_at'         => $now,
-        ]);
+        ];
+        // Pre-upgrade purchases use the legacy default and may not have a brand_id column yet.
+        if ($brandId !== null) {
+            $row['brand_id'] = $brandId;
+        }
+        $id = Capsule::table(self::TABLE)->insertGetId($row);
         return $this->find((int) $id);
     }
 

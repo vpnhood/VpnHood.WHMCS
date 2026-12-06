@@ -61,10 +61,11 @@ class PurchaseProcessor
      *
      * @throws ApiException
      */
-    public function placeUnkeyed(int $productId, string $billingCycle, string $reference): array
+    public function placeUnkeyed(int $productId, string $billingCycle, string $reference, ?string $brandId): array
     {
         $this->placedOrder = false;
-        return $this->complete($this->purchases->create($this->partner, null, $reference, $productId, $billingCycle));
+        $brandId = $this->authorizedBrand($brandId, $productId);
+        return $this->complete($this->purchases->create($this->partner, null, $reference, $productId, $billingCycle, $brandId));
     }
 
     /**
@@ -73,18 +74,21 @@ class PurchaseProcessor
      * @return array{replayed: bool, key: array}
      * @throws ApiException
      */
-    public function orderKeyed(int $productId, string $billingCycle, string $reference, string $key, bool $confirmNewPurchase): array
+    public function orderKeyed(int $productId, string $billingCycle, string $reference, ?string $brandId, string $key,
+        bool $confirmNewPurchase): array
     {
         $this->placedOrder = false;
-        return $this->withKeyLock($key, function () use ($productId, $billingCycle, $reference, $key, $confirmNewPurchase): array {
+        return $this->withKeyLock($key, function () use ($productId, $billingCycle, $reference, $brandId, $key, $confirmNewPurchase): array {
             $purchase = $this->purchases->findByKey($this->partnerId(), $key);
             if ($purchase === null) {
+                $brandId = $this->authorizedBrand($brandId, $productId);
                 if ($reference !== '' && !$confirmNewPurchase) {
                     $this->guardLegacy($reference);
                 }
-                $entry = $this->complete($this->purchases->create($this->partner, $key, $reference, $productId, $billingCycle));
+                $entry = $this->complete(
+                    $this->purchases->create($this->partner, $key, $reference, $productId, $billingCycle, $brandId));
             } else {
-                $this->assertSameRequest($purchase, $productId, $billingCycle, $reference);
+                $this->assertSameRequest($purchase, $productId, $billingCycle, $reference, $brandId);
                 $entry = $this->continueKeyed($purchase);
             }
             return ['replayed' => !$this->placedOrder, 'key' => $entry];
@@ -97,10 +101,11 @@ class PurchaseProcessor
      *
      * @throws ApiException
      */
-    public function link(int $productId, string $billingCycle, string $reference, string $key, int $orderId): array
+    public function link(int $productId, string $billingCycle, string $reference, ?string $brandId, string $key,
+        int $orderId): array
     {
         $this->placedOrder = false;
-        return $this->withKeyLock($key, function () use ($productId, $billingCycle, $reference, $key, $orderId): array {
+        return $this->withKeyLock($key, function () use ($productId, $billingCycle, $reference, $brandId, $key, $orderId): array {
             $partnerId = $this->partnerId();
             $bound = $this->purchases->findByKey($partnerId, $key);
             if ($bound !== null) {
@@ -113,7 +118,7 @@ class PurchaseProcessor
                     );
                 }
                 // The same link succeeded before and its response was lost: answer it again.
-                $this->assertSameRequest($bound, $productId, $billingCycle, $reference);
+                $this->assertSameRequest($bound, $productId, $billingCycle, $reference, $brandId);
                 return $this->continueKeyed($bound);
             }
 
@@ -136,7 +141,7 @@ class PurchaseProcessor
                     'link_rejected'
                 );
             }
-            $this->assertLinkMatches($purchase, $productId, $billingCycle, $reference);
+            $this->assertLinkMatches($purchase, $productId, $billingCycle, $reference, $brandId);
             $status = (string) Capsule::table('tblhosting')->where('id', (int) $purchase['service_id'])
                 ->where('userid', (int) $this->partner['client_id'])->value('domainstatus');
             if (!in_array($status, self::LIVE_STATUSES, true)) {
@@ -537,6 +542,7 @@ class PurchaseProcessor
     /** @param bool $mayRetry false for the one new order placed after a half-made one was removed */
     private function addOrder(array $purchase, bool $mayRetry = true): array
     {
+        $this->authorizedBrand($purchase['brand_id'] ?? null, (int) $purchase['product_id']);
         $id = (int) $purchase['id'];
         $params = [
             'clientid'       => (int) $purchase['client_id'],
@@ -615,6 +621,7 @@ class PurchaseProcessor
         $clientId = (int) $purchase['client_id'];
         $invoiceId = (int) $purchase['invoice_id'];
         if ($invoiceId === 0) {
+            $this->authorizedBrand($purchase['brand_id'] ?? null, (int) $purchase['product_id']);
             if (!$this->isFreeOrder((int) $purchase['order_id'], (int) $purchase['service_id'], $clientId)) {
                 throw $this->toReconciliation($purchase, "Order #{$purchase['order_id']} is not free, but no invoice of it can be told apart");
             }
@@ -627,6 +634,11 @@ class PurchaseProcessor
         $creditBefore = $this->repo->getClientCredit($clientId);
         $balance = $this->repo->invoiceBalance($invoiceId);
         if ($balance > 0) {
+            try {
+                $this->authorizedBrand($purchase['brand_id'] ?? null, (int) $purchase['product_id']);
+            } catch (ApiException $e) {
+                $this->rollBack($purchase, $creditBefore, $e->getMessage(), $e->getHttpStatus(), $e->getErrorCode());
+            }
             if ($creditBefore + 0.005 < $balance) {
                 $this->rollBack(
                     $purchase,
@@ -1094,9 +1106,10 @@ class PurchaseProcessor
         );
     }
 
-    private function assertSameRequest(array $purchase, int $productId, string $billingCycle, string $reference): void
+    private function assertSameRequest(array $purchase, int $productId, string $billingCycle, string $reference,
+        ?string $brandId): void
     {
-        $differences = $this->differences($purchase, $productId, $billingCycle, $reference);
+        $differences = $this->differences($purchase, $productId, $billingCycle, $reference, $brandId);
         if ($differences !== []) {
             throw new ApiException(
                 "idempotencyKey '{$purchase['idempotency_key']}' already belongs to " . $this->describe($purchase)
@@ -1108,9 +1121,10 @@ class PurchaseProcessor
         }
     }
 
-    private function assertLinkMatches(array $purchase, int $productId, string $billingCycle, string $reference): void
+    private function assertLinkMatches(array $purchase, int $productId, string $billingCycle, string $reference,
+        ?string $brandId): void
     {
-        $differences = $this->differences($purchase, $productId, $billingCycle, $reference);
+        $differences = $this->differences($purchase, $productId, $billingCycle, $reference, $brandId);
         if ($differences !== []) {
             throw new ApiException(
                 "Order #{$purchase['order_id']} was placed with a different " . implode(', ', $differences)
@@ -1121,9 +1135,13 @@ class PurchaseProcessor
         }
     }
 
-    private function differences(array $purchase, int $productId, string $billingCycle, string $reference): array
+    private function differences(array $purchase, int $productId, string $billingCycle, string $reference,
+        ?string $brandId): array
     {
         $differences = [];
+        if (!$this->sameBrand($purchase['brand_id'] ?? null, $brandId)) {
+            $differences[] = 'brand';
+        }
         if ((int) $purchase['product_id'] !== $productId) {
             $differences[] = 'product';
         }
@@ -1134,6 +1152,42 @@ class PurchaseProcessor
             $differences[] = "customerReference ('{$purchase['customer_reference']}')";
         }
         return $differences;
+    }
+
+    private function sameBrand(?string $purchased, ?string $requested): bool
+    {
+        if ($purchased === $requested) {
+            return true;
+        }
+        if ($purchased !== null && $requested !== null) {
+            return false;
+        }
+        // Historical purchases and legacy requests spell the project's default as null.
+        return ($purchased ?? $requested) === $this->repo->brandCatalog()['defaultBrandId'];
+    }
+
+    /** Check permission and Manager's current catalog before a new order or credit charge. */
+    private function authorizedBrand(?string $brandId, int $productId): ?string
+    {
+        if (!$this->repo->supportsBrands()) {
+            if ($brandId === null) {
+                return null;
+            }
+            throw new ApiException('This brand is not available to this partner.', 403, 'brand_rejected');
+        }
+        $catalog = $this->repo->brandCatalog();
+        if ($catalog['defaultBrandId'] === null) {
+            throw new ApiException('The access manager has no default brand.', 503, 'brands_unavailable');
+        }
+        $brandId ??= $catalog['defaultBrandId'];
+        // A revoked or unknown brand gets the same response as another partner's.
+        if (!isset($catalog['names'][$brandId]) || !$this->repo->partnerHasBrand($this->partnerId(), $brandId)) {
+            throw new ApiException('This brand is not available to this partner.', 403, 'brand_rejected');
+        }
+        if ($brandId !== $catalog['defaultBrandId'] && !$this->repo->productUsesVpnHoodStore($productId)) {
+            throw new ApiException('This product cannot provision the requested brand.', 422, 'brand_product_unsupported');
+        }
+        return $brandId;
     }
 
     private function describe(array $purchase): string

@@ -22,8 +22,8 @@ provisioning (the existing `vpnhoodstore` / `Helper` / `ApiService` do that).
 1. Copy `modules/addons/vpnhoodpartnerhub/` into your WHMCS `/modules/addons/`.
 2. **System Settings → Addon Modules → VpnHood! Partner Hub → Activate**. Activation
    creates the tables `mod_vpnhood_partners`, `mod_vpnhood_partner_products`,
-   `mod_vpnhood_partner_log` and `mod_vpnhood_partner_purchases`, and the email template of the
-   *Low-credit alert*. **Deactivating preserves partner data** (partners keep their
+   `mod_vpnhood_partner_brands`, `mod_vpnhood_partner_log` and `mod_vpnhood_partner_purchases`, and
+   the email template of the *Low-credit alert*. **Deactivating preserves partner data** (partners keep their
    API credentials across a deactivate/reactivate); to remove the module's data
    permanently, drop those tables manually.
 
@@ -44,7 +44,8 @@ provisioning (the existing `vpnhoodstore` / `Helper` / `ApiService` do that).
    through the API (default 7; `0` turns partner refunds off; see *Refunds*). Set **API Log
    Retention (days)**: how long the partner API log keeps each call (default 90; see *Audit*).
    Set **Low Credit Alert Threshold**: the credit below which a partner is emailed (default 100;
-   `0` turns it off; see *Low-credit alert*).
+   `0` turns it off; see *Low-credit alert*). **Own Brand Name** labels your apps on a Hub
+   that has yet to obtain the project default from the Manager. It falls back to your company name.
 
    The field reports the state of the current value in its own description on the
    configuration screen, including immediately after **Save Changes**: green when the value
@@ -70,6 +71,8 @@ provisioning (the existing `vpnhoodstore` / `Helper` / `ApiService` do that).
    products from the dropdown and click **Add Product**. The partner can only order
    products in this list. The billing cycle is derived automatically from the product's
    own pricing, and the product's WHMCS id is used as its `downstreamRef` in the API.
+4. Under **Brands**, grant every brand the partner may sell. To let a partner sell the project's
+   default, grant it there too. A new partner starts with no grants.
 
 Each partner order creates a service on the partner's client account. WHMCS invoices a
 recurring one every cycle, but the invoice is paid from the partner's credit only when the
@@ -94,15 +97,18 @@ Content-Type:     application/json
 Body: `{ "action": "<action>", ...params }`. Response:
 `{ "success": true, "data": {...} }` or `{ "success": false, "error": "...", "code"?: "...", "details"?: {...} }`.
 `code` names the failures a caller handles differently (below); `details` carries their data.
-Every response also carries `X-Vpnhood-Hub-Features: idempotency-v1` — what this Hub
-supports; a Hub that predates it sends nothing.
+Every response also carries `X-Vpnhood-Hub-Features: idempotency-v1, brands-v1` — what this Hub
+supports; a Hub that predates them sends less, or nothing.
 
 | Action | Params | Returns |
 |--------|--------|---------|
 | `getBalance` | — | `{ clientId, balance, currency }` |
 | `getProducts` | — | `{ products: [{ downstreamRef, name, paymentType, allowMultipleQuantities, billingCycleMonths, availableCycles }] }` |
-| `order` | `downstreamRef`, `billingCycle?`, `quantity?`, `customerReference?`, `idempotencyKey?`, `confirmNewPurchase?` | `{ replayed, keys: [{ upstreamOrderId, customerReference, deliveryType, accessTokenId + accessCode \| csv }] }` |
-| `linkOrder` | `idempotencyKey`, `upstreamOrderId`, `downstreamRef`, `billingCycle?`, `customerReference?` | as `order`, plus `linked: true` |
+| `getBrands` | — | `{ ownBrandName, defaultBrandId, brands: [{ brandId, name }] }` — see *Brands* |
+| `order` | `downstreamRef`, `billingCycle?`, `quantity?`, `customerReference?`, `brandId?`, `idempotencyKey?`, `confirmNewPurchase?` | `{ replayed, keys: [{ upstreamOrderId, customerReference, deliveryType, accessTokenId + accessCode \| csv }] }` |
+| `orderForBrand` | As `order`, with `brandId` required | As `order` |
+| `linkOrder` | `idempotencyKey`, `upstreamOrderId`, `downstreamRef`, `billingCycle?`, `customerReference?`, `brandId?` | as `order`, plus `linked: true` |
+| `linkOrderForBrand` | As `linkOrder`, with `brandId` required | As `linkOrder` |
 
 > `downstreamRef` is the WHMCS product id (as a string). Partners should call `getProducts`
 > to discover the available refs rather than hard-coding them. `paymentType` is the product's
@@ -142,13 +148,16 @@ for every new purchase. **Without a key, every call buys**, as it always has.
 | `code` | HTTP | Meaning |
 |--------|------|---------|
 | `in_progress` | 409 | still running (a call with the same key, or another action on the same account) — retry |
-| `key_mismatch` | 409 | the key belongs to a different request (product, billing cycle or `customerReference`) |
+| `key_mismatch` | 409 | the key belongs to a different request (product, billing cycle, `customerReference` or brand) |
+| `brand_rejected` | 403 | A new order needs a current grant for its brand, including the default; nothing was charged |
+| `brand_product_unsupported` | 422 | A non-default brand needs a `vpnhoodstore` product; nothing was charged |
+| `brands_unavailable` | 503 | The Hub could not read or verify the Manager's brand catalog; no new order was charged |
 | `key_spent` | 409 | the key's order is terminated or cancelled; a replacement needs a new key |
 | `reconcile` | 409 | orders placed **without** a key are live under this `customerReference` (`details.candidates`: `upstreamOrderId, product, billingCycle, status, placedAt`). If one of them is this purchase — its response was lost before you used keys — bind it with `linkOrder`; otherwise repeat the order with `confirmNewPurchase: true` |
 | `insufficient_credit` | 402 | nothing was charged; top up and repeat |
 | `not_provisioned` / `needs_reconciliation` | 409 | paid, but it could not finish; VpnHood support finishes it (`details.upstreamOrderId`). **Do not order again** — a keyed repeat is refused until then |
 | `not_delivered` | 409 | provisioned, but the key could not be read: repeat, or `getAccessCode` |
-| `link_rejected` / `already_claimed` | 404 / 409 | `linkOrder`: not this purchase (different product, cycle or reference, not live, never finished), or another key has it |
+| `link_rejected` / `already_claimed` | 404 / 409 | `linkOrder`: not this purchase (different product, cycle, reference or brand, not live, never finished), or another key has it |
 | `service_ended` | 409 | `suspend`, `unsuspend` or `renew` of an order whose service has ended (Terminated, Cancelled or Fraud; `details.status`): termination is final — buy a new key |
 | `refund_window_closed` | 409 | `refund` after the refund window, or with partner refunds turned off; nothing changed (`terminate` still ends the key, without returning credit) |
 | `not_refundable` | 409 | `refund` of an order the API does not refund (see *Refunds*); nothing changed — VpnHood refunds it by hand if it should be |
@@ -282,6 +291,46 @@ outside the Hub, such as an invoice paid in the client area, sends nothing.
   ```bash
   php -r 'require "init.php"; require_once "modules/addons/vpnhoodpartnerhub/lib/LowCreditAlert.php"; WHMCS\Module\Addon\VpnHoodPartnerHub\LowCreditAlert::createTemplate();'
   ```
+
+## Brands
+
+A key works only in the apps of its brand. Each project has a default brand. The Hub can grant
+any brand to multiple partners. `getBrands` lists only this partner's current grants in `brands`,
+including the default when granted. `defaultBrandId` identifies the default independently of grants
+and is `null` before the Hub and Manager brand features are ready. `ownBrandName` remains available
+for existing clients.
+
+- A purchase with no `brandId` requests the project default. The default requires a grant after
+  the schema upgrade, like every other brand. A missing or revoked grant and an unknown brand
+  both receive `403 brand_rejected` for new orders.
+- Use `orderForBrand` and `linkOrderForBrand` with an explicit ID once `getBrands` returns a
+  non-null `defaultBrandId`. These actions fail safely on older Hubs that can ignore `brandId`
+  in the ordinary `order` action. Existing clients can still call `order` and `linkOrder`.
+- Revocation stops new purchases. Already paid purchases still replay or link to the same key.
+  A historical default purchase with no stored `brand_id` also matches an explicit default ID.
+- For direct `vpnhoodstore` sales, select **Brand** in the product's module settings. Existing
+  products with a blank setting use the default. For Hub sales, the recorded purchase selects
+  the brand independently of this product setting.
+
+### Update an existing Hub
+
+Enable the Manager project default first. Back up the WHMCS database and temporarily pause new
+partner purchases and partner creation while preparing the schema and existing grants. Record
+all existing partner IDs, including suspended partners, so their former default-brand permission
+continues if they resume trading. From the WHMCS root, create the grant table if missing and add
+the purchase brand column if missing:
+
+```bash
+php -r 'require "init.php"; require_once "modules/addons/vpnhoodpartnerhub/lib/PartnerRepository.php"; (new WHMCS\Module\Addon\VpnHoodPartnerHub\PartnerRepository())->createBrandsTable(); $schema = WHMCS\Database\Capsule::schema(); if (!$schema->hasColumn("mod_vpnhood_partner_purchases", "brand_id")) { $schema->table("mod_vpnhood_partner_purchases", function ($t) { $t->string("brand_id", 40)->nullable()->after("billing_cycle"); }); }'
+```
+
+If an earlier draft created the single-brand index `vhbrand_brand`, replace it once with
+`UNIQUE KEY vhbrand_partner_brand (partner_id, brand_id)`. With the new schema ready, grant the
+confirmed default brand to the recorded existing partners once before resuming purchases. Use
+the partner's **Brands** panel or insert the confirmed `(partner_id, brand_id, created_at)`
+pairs into `mod_vpnhood_partner_brands` with duplicate protection. Leave historical purchase rows
+in place. Fresh installs create the tables at activation and start with no grants. Set up the
+Manager project default before using a fresh Hub to sell keys.
 
 ## Safety model
 

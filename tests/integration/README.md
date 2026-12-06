@@ -211,6 +211,15 @@ it, nor a bulk (CSV) service; and that a code that cannot be read leaves the mai
 logs why. Needs `scripts/welcome-code-template.php` run on the install. ⚠ Places one real order;
 its token is ended and the client deleted.
 
+## brands.test.sh — a partner's brands
+
+**`brands.test.sh`** — the Hub's controller with two disposable partners on the fixture
+reseller's balance. Covers shared grants, isolation, rejection of missing or revoked brands,
+explicit and omitted default requests, and linking and replaying a paid order after its grant
+is removed. Requires the upgraded Hub schema and a Manager project with its default brand and
+two other brands. Places two real orders and terminates them in cleanup. Existing brand grants
+and Manager brands are untouched.
+
 ## hub-api.test.sh — Hub API black-box test
 
 A black-box smoke test for the `vpnhoodpartnerhub` API. It drives the live HTTP

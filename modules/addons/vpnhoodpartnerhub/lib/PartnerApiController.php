@@ -12,6 +12,7 @@ require_once __DIR__ . '/PurchaseRepository.php';
 require_once __DIR__ . '/PurchaseProcessor.php';
 require_once __DIR__ . '/RenewalPolicy.php';
 
+use WHMCS\Module\Server\VpnHoodStore\ApiService;
 use WHMCS\Module\Server\VpnHoodStore\Helper;
 
 /**
@@ -35,7 +36,7 @@ class PartnerApiController
     private const MAX_ORDER_QUANTITY = 100;
 
     /** Advertised in the X-Vpnhood-Hub-Features header of every response (api.php). */
-    public const FEATURES = 'idempotency-v1';
+    public const FEATURES = 'idempotency-v1, brands-v1';
 
     private PartnerRepository $repo;
     private array $partner;
@@ -56,8 +57,11 @@ class PartnerApiController
         switch ($action) {
             case 'getBalance':      return $this->getBalance();
             case 'getProducts':     return $this->getProducts();
+            case 'getBrands':       return $this->getBrands();
             case 'order':           return $this->order($body);
+            case 'orderForBrand':   return $this->order($body, true);
             case 'linkOrder':       return $this->linkOrder($body);
+            case 'linkOrderForBrand': return $this->linkOrder($body, true);
             case 'renew':           return $this->renew($body);
             case 'suspend':         return $this->suspend($body);
             case 'unsuspend':       return $this->unsuspend($body);
@@ -110,6 +114,29 @@ class PartnerApiController
             ];
         }
         return ['products' => $products];
+    }
+
+    /**
+     * Advertise the partner's current grants, excluding brands the access manager no longer has.
+     */
+    private function getBrands(): array
+    {
+        $catalog = $this->repo->brandCatalog();
+        $defaultBrandId = $catalog['defaultBrandId'];
+        $names = $catalog['names'];
+        $brands = [];
+        if ($defaultBrandId !== null) {
+            foreach ($this->repo->partnerBrandIds((int) $this->partner['id']) as $brandId) {
+                if (isset($names[$brandId])) {
+                    $brands[] = ['brandId' => $brandId, 'name' => $names[$brandId]];
+                }
+            }
+        }
+        return [
+            'ownBrandName' => $defaultBrandId === null ? $this->repo->settings()['ownBrandName'] : $names[$defaultBrandId],
+            'defaultBrandId' => $defaultBrandId,
+            'brands' => $brands,
+        ];
     }
 
     private function getTransactions(): array
@@ -170,8 +197,9 @@ class PartnerApiController
      * unit, once, and every repeat returns that unit (PurchaseProcessor::orderKeyed). Without
      * one, every call buys, exactly as before keys existed.
      */
-    private function order(array $body): array
+    private function order(array $body, bool $requireBrand = false): array
     {
+        $brandId = $this->requestedBrandId($body, $requireBrand);
         $downstreamRef = (string) ($body['downstreamRef'] ?? '');
         $quantity = (int) ($body['quantity'] ?? 1);
         if ($quantity < 1 || $quantity > self::MAX_ORDER_QUANTITY) {
@@ -209,6 +237,7 @@ class PartnerApiController
                 $productId,
                 $billingCycle,
                 $customerReference,
+                $brandId,
                 $key,
                 ($body['confirmNewPurchase'] ?? false) === true
             );
@@ -227,7 +256,7 @@ class PartnerApiController
         for ($i = 0; $i < $quantity; $i++) {
             try {
                 $keys[] = array_merge(
-                    $processor->placeUnkeyed($productId, $billingCycle, $recordable),
+                    $processor->placeUnkeyed($productId, $billingCycle, $recordable, $brandId),
                     ['customerReference' => $customerReference]
                 );
             } catch (ApiException $e) {
@@ -248,8 +277,9 @@ class PartnerApiController
      * key, after its response was lost. Never places an order: a Hub without this action
      * answers 404, so a connector can never buy by mistake while trying to link.
      */
-    private function linkOrder(array $body): array
+    private function linkOrder(array $body, bool $requireBrand = false): array
     {
+        $brandId = $this->requestedBrandId($body, $requireBrand);
         $downstreamRef = (string) ($body['downstreamRef'] ?? '');
         $key = $this->requestedKey($body, true);
         $orderId = $this->requestedOrderId($body);
@@ -262,6 +292,7 @@ class PartnerApiController
             (int) $mapping['whmcs_product_id'],
             $billingCycle,
             $customerReference,
+            $brandId,
             $key,
             $orderId
         );
@@ -548,6 +579,24 @@ class PartnerApiController
             );
         }
         return $key;
+    }
+
+    /**
+     * Parse the requested brand. The purchase processor checks grants before ordering or charging,
+     * so a partner can still recover an order that already paid for its brand.
+     *
+     * @throws ApiException
+     */
+    private function requestedBrandId(array $body, bool $required): ?string
+    {
+        $brandId = $body['brandId'] ?? '';
+        if (!is_string($brandId) || strlen($brandId) > PartnerRepository::MAX_BRAND_ID_LENGTH) {
+            throw new ApiException('brandId must be a valid string.', 422);
+        }
+        if ($required && $brandId === '') {
+            throw new ApiException('brandId is required.', 422);
+        }
+        return $brandId === '' ? null : $brandId;
     }
 
     /**
