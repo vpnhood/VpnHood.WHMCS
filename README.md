@@ -28,8 +28,9 @@ for its own setup and requirements.
 2. Activate `VpnHood Configuration`.
 3. Click **Configure** and enter:
    - API Key
-   - Endpoint URL (e.g. `https://api.vpnhood.com`)
-   - App ID
+   - Project ID
+   - API Address: leave it empty for VpnHood! MANAGER (`https://api.vpnhood.com/api`); set it only to test
+     against another MANAGER
 
 ## Product Setup
 

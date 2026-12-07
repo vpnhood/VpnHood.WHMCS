@@ -18,6 +18,14 @@ function vpnhoodconfig_config()
                 'Default'      => ''
             ],
 
+            'ApiUrl' => [
+                'FriendlyName' => 'API Address',
+                'Type'         => 'text',
+                'Size'         => '50',
+                'Description'  => 'Leave empty for VpnHood! MANAGER (https://api.vpnhood.com/api). Set it only to test against another MANAGER.',
+                'Default'      => ''
+            ],
+
             'ProjectId' => [
                 'FriendlyName' => 'Project ID',
                 'Type'         => 'text',

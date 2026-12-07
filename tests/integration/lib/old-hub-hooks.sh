@@ -11,6 +11,16 @@
 WEBROOT="$WHMCS_DEV_WEBROOT"
 OLD_ONLY_HOOKS=()
 
+# <old release dir>: call after extracting the release, before deploying it. A Hub before 1.2.36 has
+# MANAGER's production address hard-coded; the dev WHMCS's key is for the MANAGER its API Address setting names,
+# so the old copy reads that setting too, as 1.2.36 does.
+use_api_address_setting() {
+  local f="$1/modules/servers/vpnhoodstore/lib/ApiService.php"
+  grep -q "'ApiUrl'" "$f" && return 0
+  grep -q "'endpoint' => rtrim(\$this->endpoint, '/')," "$f" || { echo "!! $f: no endpoint line to point at the API Address setting" >&2; return 1; }
+  sed -i "s|'endpoint' => rtrim(\$this->endpoint, '/'),|'endpoint' => rtrim(trim((string) (\$settings['ApiUrl'] ?? '')) ?: \$this->endpoint, '/'),|" "$f"
+}
+
 # <old release dir>: call after extracting the release, before deploying it
 keep_old_only_hooks() {
   mapfile -t OLD_ONLY_HOOKS < <(comm -23 \

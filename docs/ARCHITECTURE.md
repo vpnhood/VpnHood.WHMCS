@@ -33,8 +33,8 @@ Model B reuses Model A's provisioning path — it never re-implements access-ser
 Provisions VpnHood access tokens directly against the access server. Core pieces:
 - `vpnhoodstore.php` — WHMCS lifecycle hooks (`_CreateAccount`, `_Renew`, `_SuspendAccount`,
   `_UnsuspendAccount`, `_TerminateAccount`, `_ClientArea`) and `_ConfigOptions`.
-- `lib/ApiService.php` — REST calls to `https://api.vpnhood.com/api` (token CRUD, access code,
-  CSV export, lookups). Reads API key + project id from the `vpnhoodconfig` addon settings.
+- `lib/ApiService.php` — REST calls to MANAGER (token CRUD, access code, CSV export, lookups). Reads the API key,
+  project id and API address from the `vpnhoodconfig` addon settings; an empty address is `https://api.vpnhood.com/api`.
 - `lib/Helper.php` — business logic: create/update tokens, renew/suspend, fetch access code/CSV.
   Stores the created token id in the service's `serviceProperties['accessTokenId']`. A
   recurring token expires on the service's `nextduedate` at the time of day its order was
@@ -70,7 +70,7 @@ CSV delivery does **not** — bulk keys are read back by `customerId` + `orderId
 `vpnhoodpartnerhub` calls them directly — do not duplicate access-server logic elsewhere.
 
 ### `modules/addons/vpnhoodconfig/` (addon)
-Global settings store (API Key, Project ID, reseller restriction settings) in
+Global settings store (API Key, Project ID, API Address, reseller restriction settings) in
 `tbladdonmodules`. Also drives the product-visibility hook
 `includes/hooks/vpnhoodstore-restrict-user-group-products.php`, the refund memory's months and
 the ticket-IP option below.

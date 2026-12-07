@@ -155,7 +155,7 @@ function tokensOf(int $orderId): array
 {
     global $clientId;
     $settings = Capsule::table('tbladdonmodules')->where('module', 'vpnhoodconfig')->pluck('value', 'setting');
-    $client = \WHMCS\Module\Server\VpnHoodStore\AsyncApiClientFactory::getInstance('https://api.vpnhood.com/api', (string) $settings['APIKey'])
+    $client = \WHMCS\Module\Server\VpnHoodStore\AsyncApiClientFactory::getInstance(\WHMCS\Module\Server\VpnHoodStore\ApiService::endpoint(), (string) $settings['APIKey'])
         ->createAsyncClient();
     $json = json_decode($client('/projects/' . $settings['ProjectId'] . '/access-keys', 'GET', [
         'customerId' => (string) $clientId, 'orderId' => (string) $orderId, 'shopId' => 'WHMCS', 'recordCount' => 100,

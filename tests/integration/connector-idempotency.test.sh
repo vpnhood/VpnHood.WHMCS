@@ -71,6 +71,7 @@ deploy_old_hub() {
   mkdir -p "$TMP/hub-$OLD_HUB"
   git -C "$REPO_ROOT" archive "$OLD_HUB" | tar -x -C "$TMP/hub-$OLD_HUB"
   keep_old_only_hooks "$TMP/hub-$OLD_HUB"
+  use_api_address_setting "$TMP/hub-$OLD_HUB"
   deployed "$TMP/hub-$OLD_HUB/scripts/deploy-dev.sh" hub
 }
 

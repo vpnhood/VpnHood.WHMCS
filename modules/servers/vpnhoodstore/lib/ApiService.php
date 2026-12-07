@@ -11,7 +11,15 @@ class ApiService
 {
     private $client;
     private $projectId;
-    private $endpoint = "https://api.vpnhood.com/api";
+    private const DEFAULT_ENDPOINT = 'https://api.vpnhood.com/api';
+
+    /** MANAGER's API address: the addon's API Address, or VpnHood! MANAGER's own when it is empty. */
+    public static function endpoint(): string
+    {
+        $url = trim((string) Capsule::table('tbladdonmodules')
+            ->where('module', 'vpnhoodconfig')->where('setting', 'ApiUrl')->value('value'));
+        return rtrim($url !== '' ? $url : self::DEFAULT_ENDPOINT, '/');
+    }
 
     /** fetch global settings from the VpnHood addon module using Capsule ORM **/
     private function get_vpnhoodstore_addon_params(): array {
@@ -21,7 +29,7 @@ class ApiService
 
         return [
             'apikey'   => $settings['APIKey'] ?? '',
-            'endpoint' => rtrim($this->endpoint, '/'),
+            'endpoint' => self::endpoint(),
             'projectId'    => $settings['ProjectId'] ?? '',
         ];
     }

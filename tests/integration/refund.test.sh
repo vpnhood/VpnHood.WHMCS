@@ -114,6 +114,7 @@ for s in "${SCENARIOS[@]}"; do
       mkdir -p "$TMP/hub-$OLD_HUB"
       git -C "$REPO_ROOT" archive "$OLD_HUB" | tar -x -C "$TMP/hub-$OLD_HUB"
       keep_old_only_hooks "$TMP/hub-$OLD_HUB"
+      use_api_address_setting "$TMP/hub-$OLD_HUB"
       OLD_HUB_DEPLOYED=1
       deployed "$TMP/hub-$OLD_HUB/scripts/deploy-dev.sh" hub
       scenario connector-old-hub
