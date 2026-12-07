@@ -1,0 +1,3 @@
+# This repo keeps its own issues. Without this file, the org-wide default in vpnhood/.github would send
+# them to vpnhood/VpnHood.
+blank_issues_enabled: true
