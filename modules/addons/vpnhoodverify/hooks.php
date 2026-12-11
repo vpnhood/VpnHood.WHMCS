@@ -6,14 +6,24 @@
  * WHMCS's built-in email verification (General Settings -> Security -> Email
  * Verification) only mails a link and records the outcome; by design it blocks
  * nothing, so an unverified client browses the portal exactly like a verified one.
- * These hooks are the enforcement WHMCS leaves to us:
+ * This file is the enforcement WHMCS leaves to us, in three holds:
  *
- *  1. ClientAreaPage — while a client's address is unconfirmed, every client-area
- *     page redirects to the gate page.
- *  2. AfterShoppingCartCheckout — an unconfirmed client who has just checked out is
+ *  1. As WHMCS loads this file, before any page's own code runs — a held client
+ *     (logged in, in scope, owner's address unconfirmed) asking for one of WHMCS's
+ *     own scripts in its root folder is sent to the gate page, unless the page is
+ *     one that must stay open (VerifyGate::loadTimeHoldUrl). Page code acts before
+ *     any client-area hook: the invoice page and the cart's finish page build the
+ *     payment gateway's link, and a gateway may start a payment then.
+ *  2. ClientAreaPage — the same gate again for every client-area page, as a second
+ *     line, and the only one for a GET of an index.php route, whose page name only
+ *     this hook sees.
+ *  3. AfterShoppingCartCheckout — an unconfirmed client who has just checked out is
  *     sent to the gate page INSTEAD of the payment gateway. The order and the
  *     invoice exist (WHMCS created them before this hook fires), but no money moves
  *     until the address is confirmed; the invoice waits in the client area.
+ *
+ * Who is confirmed is read from the account's owner user (tblusers_clients.owner),
+ * never from the account's contact address, which Account Details can change.
  *
  * This file lives inside the addon rather than in includes/hooks/ on purpose.
  * WHMCS loads modules/addons/<name>/hooks.php ONLY while the addon is activated,
@@ -44,24 +54,19 @@ require_once __DIR__ . '/lib/VerifyGate.php';
 use WHMCS\Module\Addon\VpnHoodVerify\VerifyGate;
 
 /**
- * Hold the invoice page's POST before the page runs.
- *
- * viewinvoice.php builds the payment gateway's link while it builds the page, and
- * the gateway answers the Pay button's POST by starting a payment right there,
- * before ClientAreaPage fires. So a held client's POST is turned away here, as
- * WHMCS loads this file, and no payment starts; VerifyGate::invoicePostHoldUrl
- * holds the decision. Same posture as the hooks below: an exception lets the
- * request through, and the client-area gate still stands behind it.
+ * The gate before the page runs (hold 1 above). VerifyGate::loadTimeHoldUrl holds
+ * the decision. Same posture as the hooks below: an exception lets the request
+ * through, and the client-area gate still stands behind it.
  */
 try {
-    $vpnhoodVerifyHold = VerifyGate::invoicePostHoldUrl();
+    $vpnhoodVerifyHold = VerifyGate::loadTimeHoldUrl();
     if ($vpnhoodVerifyHold !== '') {
         header('Location: ' . $vpnhoodVerifyHold);
         exit;
     }
 } catch (\Throwable $e) {
     if (function_exists('logModuleCall')) {
-        logModuleCall(VerifyGate::MODULE, 'hooks.invoicePostHold', (string) ($_SESSION['uid'] ?? ''), $e->getMessage(), '');
+        logModuleCall(VerifyGate::MODULE, 'hooks.loadTimeHold', (string) ($_SESSION['uid'] ?? ''), $e->getMessage(), '');
     }
 }
 unset($vpnhoodVerifyHold);
@@ -82,12 +87,7 @@ add_hook('ClientAreaPage', 1, function (array $vars) {
             return [];
         }
 
-        if (!VerifyGate::clientInScope($clientId, $settings)) {
-            return [];
-        }
-
-        $email = VerifyGate::clientEmail($clientId);
-        if ($email === '' || VerifyGate::isEmailVerified($email)) {
+        if (!VerifyGate::clientInScope($clientId, $settings) || VerifyGate::isClientVerified($clientId)) {
             return [];
         }
 

@@ -283,6 +283,11 @@ switch ($scenario) {
         }
         echo json_encode(['userId' => (int) $user->id, 'token' => (string) $user->email_verification_token]) . "\n";
         break;
+    case 'paymenthood-log-max':
+        // the newest row the PaymentHood gateway module wrote to WHMCS's module log: its id grows
+        // whenever the gateway runs (renders a pay button, starts a payment)
+        echo json_encode(['max' => (int) Capsule::table('tblmodulelog')->where('module', 'like', '%paymenthood%')->max('id')]) . "\n";
+        break;
     case 'drop-verify-clients':
         // DeleteClient takes the orders, invoices and (unprovisioned) services with it;
         // deleteusers drops the tblusers row, so the address is registrable again

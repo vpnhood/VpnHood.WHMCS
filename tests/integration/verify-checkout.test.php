@@ -14,7 +14,14 @@
  *   5. the pages a gated client may still reach: the gate page and vpnhoodiap's
  *      as index.php?m=<addon> itself, WHMCS's /user/verify route in its three URL
  *      styles, and nothing that only carries those words in its URL
- *      (viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all).
+ *      (viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all);
+ *   6. the gate before the page runs (VerifyGate::loadTimeHoldUrl), posing each
+ *      request as WHMCS's own root scripts: a held client's invoice, cart, client
+ *      area and upgrade pages are turned away before their code runs, the pages
+ *      that must stay open are not, nor are scripts outside the root folder;
+ *   7. who is confirmed is the account's owner user, not the account's contact
+ *      address: changing it in Account Details neither shuts a confirmed client
+ *      out nor lets a held one in.
  *
  * The hook itself is two lines around VerifyGate::checkoutHoldUrl() — the URL to
  * redirect to, or '' to let WHMCS carry on — so that decision is what gets
@@ -45,19 +52,29 @@ function holdUrl(int $orderId, int $invoiceId, string $as = 'cart', int $session
     }
 }
 
-/** The invoice page's POST hold for a request posing as the given method, script and invoice, with a client signed in. */
-function invoicePostHold(string $method, string $script, int $invoiceId, int $sessionClientId): string
+/**
+ * The gate before the page runs, for a request posing as the given method and URL
+ * of one of WHMCS's root scripts (or another file), with a client signed in.
+ */
+function loadTimeHold(string $method, string $uri, int $sessionClientId, string $file = ''): string
 {
-    $saved = [$_SERVER['REQUEST_METHOD'] ?? null, $_SERVER['SCRIPT_NAME'] ?? null, $_GET, $_SESSION['uid'] ?? null];
+    $path = (string) parse_url($uri, PHP_URL_PATH);
+    $script = preg_match('~^/([a-z]+\.php)~', $path, $m) ? '/' . $m[1] : '/index.php';
+    $saved = [$_SERVER['REQUEST_METHOD'] ?? null, $_SERVER['SCRIPT_NAME'] ?? null, $_SERVER['SCRIPT_FILENAME'] ?? null,
+        $_SERVER['REQUEST_URI'] ?? null, $_GET, $_SESSION['uid'] ?? null];
     $_SERVER['REQUEST_METHOD'] = $method;
-    $_SERVER['SCRIPT_NAME'] = $script;
-    $_GET = ['id' => (string) $invoiceId];
+    $_SERVER['SCRIPT_NAME'] = $file !== '' ? '/' . $file : $script;
+    $_SERVER['SCRIPT_FILENAME'] = rtrim(ROOTDIR, '/') . ($file !== '' ? '/' . $file : $script);
+    $_SERVER['REQUEST_URI'] = $uri;
+    $_GET = [];
+    parse_str((string) parse_url($uri, PHP_URL_QUERY), $_GET);
     $_SESSION['uid'] = $sessionClientId;
     try {
-        return VerifyGate::invoicePostHoldUrl();
+        return VerifyGate::loadTimeHoldUrl();
     } finally {
-        [$_SERVER['REQUEST_METHOD'], $_SERVER['SCRIPT_NAME'], $_GET, $_SESSION['uid']] = $saved;
-        if ($saved[3] === null) {
+        [$_SERVER['REQUEST_METHOD'], $_SERVER['SCRIPT_NAME'], $_SERVER['SCRIPT_FILENAME'], $_SERVER['REQUEST_URI'], $_GET,
+            $_SESSION['uid']] = $saved;
+        if ($saved[5] === null) {
             unset($_SESSION['uid']);
         }
     }
@@ -173,14 +190,73 @@ try {
     holdUrl($orderId, $invoiceId, 'cart', $clientId + 1) === '' ? ok('cart.php with another client logged in: not held') : bad('held for a session that is not the order\'s owner');
     holdUrl($orderId, $invoiceId, 'cart', 0) === '' ? ok('cart.php with nobody logged in: not held') : bad('held without a logged-in owner');
 
-    // -- the invoice page's POST, held before the gateway can start a payment ------------
-    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, $clientId) === $expected ? ok('unconfirmed client\'s POST to the invoice: held, to the gate with the invoice') : bad('unconfirmed client\'s POST to the invoice was not held');
+    // -- the gate before the page runs ------------------------------------------------------
+    $gate = VerifyGate::gateUrl();
     $foreignInvoiceId = (int) \WHMCS\Database\Capsule::table('tblinvoices')->where('userid', '!=', $clientId)->where('status', 'Unpaid')->value('id');
-    $foreignInvoiceId > 0 ? ok("another client's unpaid invoice $foreignInvoiceId to post to") : bad('no other client\'s unpaid invoice on this WHMCS to test with');
-    invoicePostHold('POST', '/viewinvoice.php', $foreignInvoiceId, $clientId) === VerifyGate::gateUrl() ? ok('POST to another client\'s unpaid invoice: held, to the bare gate') : bad('POST to a foreign invoice not held to the bare gate');
-    invoicePostHold('GET', '/viewinvoice.php', $invoiceId, $clientId) === '' ? ok('a GET of the invoice is left to the client-area gate') : bad('a GET was held before the page');
-    invoicePostHold('POST', '/clientarea.php', $invoiceId, $clientId) === '' ? ok('a POST to another page is not this hold\'s') : bad('a POST to clientarea.php was held');
-    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, 0) === '' ? ok('a POST with nobody signed in is left to WHMCS') : bad('a POST with nobody signed in was held');
+    $foreignInvoiceId > 0 ? ok("another client's unpaid invoice $foreignInvoiceId to point at") : bad('no other client\'s unpaid invoice on this WHMCS to test with');
+    $held = [
+        ['POST', "/viewinvoice.php?id=$invoiceId", $expected, 'the invoice\'s Pay, to the gate with the invoice'],
+        ['GET', "/viewinvoice.php?id=$invoiceId", $expected, 'the invoice page, to the gate with the invoice'],
+        ['POST', "/viewinvoice.php?id=$foreignInvoiceId", $gate, 'another client\'s invoice, to the bare gate'],
+        ['POST', "/viewinvoice.php?id=$invoiceId&m=vpnhoodverify", $expected, 'the invoice carrying m=vpnhoodverify'],
+        ['GET', '/cart.php?a=complete', $gate, 'the cart\'s finish page'],
+        ['GET', '/cart.php?a=fpage', $gate, 'the cart\'s forward page'],
+        ['GET', '/clientarea.php', $gate, 'the client area'],
+        ['POST', '/clientarea.php?action=details', $gate, 'the client area\'s Account Details form'],
+        ['GET', '/upgrade.php', $gate, 'the upgrade page'],
+        ['POST', '/index.php?rp=/account/paymentmethods', $gate, 'a POST to a route'],
+        ['POST', '/index.php?m=vpnhoodstore', $gate, 'a POST to another addon\'s page'],
+    ];
+    foreach ($held as [$method, $uri, $want, $what]) {
+        $got = loadTimeHold($method, $uri, $clientId);
+        $got === $want ? ok("held before the page: $what") : bad("not held before the page as expected: $what ($method $uri gave \"$got\")");
+    }
+    $open = [
+        ['GET', '/index.php?m=vpnhoodverify', 'the gate page'],
+        ['POST', '/index.php?m=vpnhoodverify', 'the gate page\'s resend'],
+        ['GET', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s page'],
+        ['GET', '/index.php?rp=/user/verify/abc123', 'the verification link'],
+        ['GET', '/user/verify/abc123', 'the verification link, friendly URL'],
+        ['GET', '/logout.php', 'logout'],
+        ['POST', '/index.php?rp=/password/reset', 'a password reset'],
+        ['POST', '/index.php?rp=/login', 'signing in again'],
+        ['GET', '/index.php?rp=/announcements', 'a GET of a route, left to the client-area hook'],
+        ['GET', '/index.php', 'the home page, left to the client-area hook'],
+        ['GET', '/index.php?rp=/account/paymentmethods&m=vpnhoodverify', 'a GET of a route carrying m=vpnhoodverify, left to the hook (which gates it: case 5)'],
+    ];
+    foreach ($open as [$method, $uri, $what]) {
+        loadTimeHold($method, $uri, $clientId) === '' ? ok("open before the page: $what") : bad("held before the page, but must stay open: $what ($method $uri)");
+    }
+    loadTimeHold('POST', '/modules/gateways/callback/paymenthood.php', $clientId, 'modules/gateways/callback/paymenthood.php') === ''
+        ? ok('a payment callback (not a root script) is never held') : bad('a payment callback was held');
+    loadTimeHold('GET', '/cart.php?a=complete', 0) === '' ? ok('nobody signed in: the cart stays open') : bad('the cart was held with nobody signed in');
+
+    // -- whose confirmation counts: the owner user's, not the account's contact address ------
+    $otherEmail = 'verify-other-' . bin2hex(random_bytes(4)) . '@vpnhood.test';
+    $other = localAPI('AddClient', [
+        'firstname' => 'Verify', 'lastname' => 'Other', 'email' => $otherEmail,
+        'password2' => bin2hex(random_bytes(12)), 'country' => 'US', 'skipvalidation' => true, 'noemail' => true,
+    ]);
+    $otherClientId = (int) ($other['clientid'] ?? 0);
+    try {
+        $otherUser = \WHMCS\User\User::where('email', $otherEmail)->first();
+        $otherUser->setEmailVerificationCompleted();
+        // the held client's Account Details point at that confirmed address (written raw: WHMCS refuses an
+        // address another client holds, which an older WHMCS or a direct edit may not): still held
+        \WHMCS\Database\Capsule::table('tblclients')->where('id', $clientId)->update(['email' => $otherEmail]);
+        VerifyGate::isClientVerified($clientId) ? bad('a held client\'s Account Details pointed at a confirmed address opened the gate') : ok('a held client\'s Account Details pointed at a confirmed address: still held');
+        loadTimeHold('GET', '/clientarea.php', $clientId) === $gate ? ok('still held before the page, too') : bad('the edited client was let through before the page');
+        \WHMCS\Database\Capsule::table('tblclients')->where('id', $clientId)->update(['email' => $email]);
+        // a confirmed owner who changes the account's contact address stays confirmed
+        localAPI('UpdateClient', ['clientid' => $otherClientId, 'email' => 'verify-moved-' . bin2hex(random_bytes(4)) . '@vpnhood.test', 'skipvalidation' => true]);
+        VerifyGate::isClientVerified($otherClientId) ? ok('a confirmed owner who changed Account Details stays confirmed') : bad('a confirmed owner was shut out by an Account Details edit');
+        loadTimeHold('GET', '/clientarea.php', $otherClientId) === '' ? ok('and is not held before the page') : bad('a confirmed owner was held before the page after an Account Details edit');
+        VerifyGate::ownerEmail($otherClientId) === strtolower($otherEmail) ? ok('the gate page names the owner\'s sign-in address') : bad('ownerEmail is ' . VerifyGate::ownerEmail($otherClientId));
+    } finally {
+        if ($otherClientId > 0) {
+            localAPI('DeleteClient', ['clientid' => $otherClientId, 'deleteusers' => true]);
+        }
+    }
 
     $user = \WHMCS\User\User::where('email', $email)->first();
     if ($user === null) {
@@ -188,8 +264,10 @@ try {
     }
     $user->setEmailVerificationCompleted();
     VerifyGate::isEmailVerified($email) ? ok('WHMCS now reads the address as confirmed') : bad('address still unconfirmed after setEmailVerificationCompleted');
+    VerifyGate::isClientVerified($clientId) ? ok('and the client\'s owner reads as confirmed') : bad('the client\'s owner still unconfirmed');
     holdUrl($orderId, $invoiceId, 'cart', $clientId) === '' ? ok('confirmed client: checkout continues') : bad('confirmed client was held');
-    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, $clientId) === '' ? ok('confirmed client\'s POST to the invoice goes on') : bad('confirmed client\'s POST to the invoice was held');
+    loadTimeHold('POST', "/viewinvoice.php?id=$invoiceId", $clientId) === '' ? ok('confirmed client\'s Pay goes on') : bad('confirmed client\'s Pay was held');
+    loadTimeHold('GET', '/cart.php?a=complete', $clientId) === '' ? ok('confirmed client\'s cart goes on') : bad('confirmed client\'s cart was held');
 
     // an order that does not exist is let through, never held
     holdUrl(0, 0, 'cart', $clientId) === '' ? ok('unknown order: checkout continues') : bad('unknown order was held');

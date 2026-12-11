@@ -19,12 +19,24 @@ forever.
 So WHMCS supplies the mail and the verified state; this addon supplies the missing
 enforcement, and nothing else. It owns no tables, stores no verification state of its own,
 and never decides for itself whether an address is confirmed — `tblusers.email_verified_at`
-is the only authority.
+is the only authority, read for the account's owner user (`tblusers_clients.owner`), never
+through the account's contact address: Account Details changes `tblclients.email` without
+touching the owner's sign-in address, so a confirmed customer who edits it stays confirmed,
+and a held one can't open the gate by pointing it at somebody else's confirmed address. The
+gate page names and mails the owner's address.
 
 ## What it does and does not gate
 
 **Gated:** client-area pages. An unverified client is redirected to a confirmation page
-that can mail them a fresh link.
+that can mail them a fresh link. The gate runs before a page's own code: as WHMCS loads
+`hooks.php`, a held client asking for one of WHMCS's scripts in its root folder is sent to
+the gate page (`VerifyGate::loadTimeHoldUrl`), because page code acts before any client-area
+hook — the invoice page and the cart's finish page build the gateway's link, and a gateway
+may start a payment then; the client area takes its forms. The `ClientAreaPage` hook stays
+as a second line, and is the only one for a GET of an `index.php` route (a WHMCS page whose
+name only that hook sees, so an `ExtraAllowedPages` entry can name it); a POST to a route is
+held at load, but a sign-in or a password reset. Scripts outside the root folder — payment
+callbacks, the modules' APIs, single sign-on — are never held.
 
 **Reworded:** WHMCS's own "Please check your email and follow the link…" banner gets
 *"Can't find it? Check your spam or junk folder."* appended, by a `ClientAreaFooterOutput`
@@ -43,13 +55,6 @@ the hook fires); no money moves until the address is confirmed, after which the 
 invoice is payable from the client area and the confirmation page links straight to it.
 Nothing else about ordering changes: register-and-order-in-one-step still works, and the
 gate only ever sees the clients it applies to (see *Applies To* below).
-
-**Held, too:** the invoice page's Pay button. WHMCS builds a gateway's link while it builds
-`viewinvoice.php`, and a gateway may start a payment as it answers the Pay button's POST,
-before any client-area hook fires. So `hooks.php` turns a held client's POST to
-`viewinvoice.php` away as WHMCS loads it, before the page runs
-(`VerifyGate::invoicePostHoldUrl`): no payment starts. A held client never sees that page,
-so the POST is never one of theirs to lose.
 
 **Not gated, deliberately:**
 
@@ -117,7 +122,7 @@ that bounced every page would make recovery impossible.
 | File | Purpose |
 |---|---|
 | `vpnhoodverify.php` | Settings, activation (cutoff stamp), admin status page, gate page |
-| `hooks.php` | The `ClientAreaPage` gate and the `AfterShoppingCartCheckout` payment hold. Loaded by WHMCS only while the addon is active |
+| `hooks.php` | The gate before a page runs (as the file loads), the `ClientAreaPage` gate, and the `AfterShoppingCartCheckout` payment hold. Loaded by WHMCS only while the addon is active |
 | `lib/VerifyGate.php` | Shared settings/verification helpers used by both entry points |
 | `templates/verify-email.tpl` | The gate page |
 

@@ -106,6 +106,63 @@ class VerifyGate
     }
 
     /**
+     * The person who answers for the client: the account's owner user
+     * (tblusers_clients.owner). Their own confirmation (tblusers.email_verified_at)
+     * is what the gate reads, never the account's contact address: Account Details
+     * edits tblclients.email without touching the owner's sign-in address, so a
+     * confirmed customer who changes it must stay confirmed, and a held one must not
+     * open the gate by pointing it at somebody else's confirmed address. An account
+     * with no owner row (none should exist) falls back to the user its address names.
+     */
+    public static function ownerUser(int $clientId): ?\WHMCS\User\User
+    {
+        if ($clientId <= 0) {
+            return null;
+        }
+
+        $userId = (int) Capsule::table('tblusers_clients')
+            ->where('client_id', $clientId)
+            ->where('owner', 1)
+            ->value('auth_user_id');
+        if ($userId > 0) {
+            return \WHMCS\User\User::find($userId);
+        }
+
+        $email = strtolower(trim(self::clientEmail($clientId)));
+
+        return $email !== '' ? \WHMCS\User\User::where('email', $email)->first() : null;
+    }
+
+    /** Whether WHMCS has seen the client's owner confirm their sign-in address. */
+    public static function isClientVerified(int $clientId): bool
+    {
+        $user = self::ownerUser($clientId);
+
+        return $user !== null && (bool) $user->emailVerified();
+    }
+
+    /** The address the gate page names and mails: the owner's sign-in address. */
+    public static function ownerEmail(int $clientId): string
+    {
+        $user = self::ownerUser($clientId);
+
+        return $user !== null ? (string) $user->email : '';
+    }
+
+    /** WHMCS's own verification mail, to the client's owner (see sendVerificationEmail). */
+    public static function sendVerificationEmailToOwner(int $clientId): bool
+    {
+        try {
+            $user = self::ownerUser($clientId);
+
+            return $user !== null && (bool) $user->sendEmailVerification();
+        } catch (\Throwable $e) {
+            logModuleCall(self::MODULE, 'sendVerificationEmailToOwner', (string) $clientId, $e->getMessage(), '');
+            return false;
+        }
+    }
+
+    /**
      * Whether the current request is the shopping cart itself (cart.php), as
      * opposed to the admin area, an API call, a cron run or a CLI script — all of
      * which also fire AfterShoppingCartCheckout when they create an order.
@@ -192,12 +249,7 @@ class VerifyGate
         if ($clientId <= 0 || $clientId !== (int) ($_SESSION['uid'] ?? 0)) {
             return '';
         }
-        if (!self::clientInScope($clientId, $settings)) {
-            return '';
-        }
-
-        $email = self::clientEmail($clientId);
-        if ($email === '' || self::isEmailVerified($email)) {
+        if (!self::clientInScope($clientId, $settings) || self::isClientVerified($clientId)) {
             return '';
         }
 
@@ -205,47 +257,84 @@ class VerifyGate
     }
 
     /**
-     * The invoice page's hold, as a decision: where a held client's POST to
-     * viewinvoice.php goes instead, or '' to let WHMCS carry on.
+     * The gate, decided while WHMCS loads the hooks, before the page's own code
+     * runs: where a held client's request goes instead, or '' to let it through.
      *
-     * The invoice page builds the payment gateway's link while it builds the page,
-     * and the gateway answers the Pay button's POST by starting a payment right
-     * there, before ClientAreaPage fires: the client-area gate would turn the client
-     * away only after a payment was made. So hooks.php asks this while WHMCS loads
-     * the hooks, before the page runs. A held client never sees the invoice page,
-     * so any POST of theirs to it is turned away, whatever it carries.
+     * ClientAreaPage fires only after a page's code has run, and that code acts: the
+     * invoice page and the cart's finish page build the payment gateway's link, and
+     * a gateway may start a payment then; the client area takes its forms. So a held
+     * client's request to one of WHMCS's own scripts in its root folder is turned
+     * away here, unless pageAllowed lets it through. One exception keeps every
+     * escape the hook knows: a GET of an index.php route (a WHMCS page such as
+     * announcements, which ExtraAllowedPages may name by the page name only the hook
+     * sees) is left to the ClientAreaPage hook, as routes start no payment; a POST to
+     * one is held here, but a sign-in or a password reset. Scripts outside the root
+     * folder (payment callbacks, the module APIs, single sign-on) are never held.
      */
-    public static function invoicePostHoldUrl(): string
+    public static function loadTimeHoldUrl(): string
     {
-        if (defined('ADMINAREA')) {
-            return '';
-        }
-        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) !== 'viewinvoice.php'
-            || strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
+        if (defined('ADMINAREA') || empty($_SERVER['REQUEST_METHOD']) || !self::isRootScript()) {
             return '';
         }
 
         $clientId = (int) ($_SESSION['uid'] ?? 0);
         if ($clientId <= 0) {
-            return '';
+            return ''; // not logged in: login, register and the cart stay open
         }
 
-        // an admin who opened the invoice page to held clients (Additional Allowed Pages) opened its Pay button too
         $settings = self::settings();
-        if (!$settings['enabled'] || in_array('viewinvoice', $settings['extraPages'], true)
-            || !self::clientInScope($clientId, $settings)) {
+        if (!$settings['enabled']) {
             return '';
         }
 
-        $email = self::clientEmail($clientId);
-        if ($email === '' || self::isEmailVerified($email)) {
+        $page = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''), '.php');
+        if (self::pageAllowed($page, $settings)) {
             return '';
         }
 
-        $invoiceId = $_GET['id'] ?? '';
-        $invoiceId = is_string($invoiceId) && ctype_digit($invoiceId) ? (int) $invoiceId : 0;
+        if ($page === 'index') {
+            $route = self::frontControllerRoute();
+            $isPost = strtoupper((string) $_SERVER['REQUEST_METHOD']) === 'POST';
+            if ($route !== null && (!$isPost || self::isAlwaysOpenRoute($route))) {
+                return '';
+            }
+        }
 
-        return self::gateUrl(self::pendingInvoiceId($clientId, $invoiceId));
+        if (!self::clientInScope($clientId, $settings) || self::isClientVerified($clientId)) {
+            return '';
+        }
+
+        $invoiceId = 0;
+        if ($page === 'viewinvoice') {
+            $id = $_GET['id'] ?? '';
+            $invoiceId = is_string($id) && ctype_digit($id) ? self::pendingInvoiceId($clientId, (int) $id) : 0;
+        }
+
+        return self::gateUrl($invoiceId);
+    }
+
+    /**
+     * Whether the request runs one of WHMCS's own scripts in its root folder
+     * (index.php, clientarea.php, cart.php, viewinvoice.php...), the pages a client
+     * browses; not a module's file, a payment callback, the API or single sign-on.
+     */
+    private static function isRootScript(): bool
+    {
+        $script = (string) ($_SERVER['SCRIPT_FILENAME'] ?? '');
+        if ($script === '' || !defined('ROOTDIR')) {
+            return false;
+        }
+
+        $folder = realpath(dirname($script));
+
+        return $folder !== false && $folder === realpath((string) ROOTDIR);
+    }
+
+    /** Routes a held client may still post to: signing in again and resetting a password. */
+    private static function isAlwaysOpenRoute(string $route): bool
+    {
+        return $route === '/login' || str_starts_with($route, '/login/')
+            || $route === '/password/reset' || str_starts_with($route, '/password/reset/');
     }
 
     /**

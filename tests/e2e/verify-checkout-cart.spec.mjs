@@ -49,10 +49,17 @@ test('a new customer is held at checkout, confirms the address, and the invoice 
   if (await tos.count()) await tos.check();
 
   // placing the order lands on the confirmation page, not on the gateway
+  const logBefore = setState('paymenthood-log-max').max;
   await page.locator('#checkout, #btnCompleteOrder').filter({ visible: true }).first().click();
   await page.waitForURL(GATE_URL, { timeout: 60_000 });
   const invoiceId = Number(page.url().match(GATE_URL)[1]);
   await expect(page.locator('body')).toContainText(HELD_TEXT);
+
+  // the cart's finish page, where the gateway would start a payment for the new invoice, is turned
+  // away before its code runs: back at the confirmation page, and the gateway never ran
+  await page.goto('/cart.php?a=complete');
+  expect(page.url()).toMatch(/m=vpnhoodverify/);
+  expect(setState('paymenthood-log-max').max, 'the PaymentHood gateway ran for a held client').toBe(logBefore);
 
   // the mailed link confirms the address
   const { token } = setState(`verify-token ${email}`);

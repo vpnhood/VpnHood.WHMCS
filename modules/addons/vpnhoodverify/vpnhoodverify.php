@@ -238,11 +238,14 @@ function vpnhoodverify_output($vars): void
 function vpnhoodverify_gatedClientCount(array $settings): int
 {
     try {
+        // as the gate reads it: the account's owner user has not confirmed their address
         $query = Capsule::table('tblclients')
             ->whereNotExists(function ($q) {
                 $q->select(Capsule::raw(1))
-                  ->from('tblusers')
-                  ->whereRaw('LOWER(tblusers.email) = LOWER(tblclients.email)')
+                  ->from('tblusers_clients')
+                  ->join('tblusers', 'tblusers.id', '=', 'tblusers_clients.auth_user_id')
+                  ->whereColumn('tblusers_clients.client_id', 'tblclients.id')
+                  ->where('tblusers_clients.owner', 1)
                   ->whereNotNull('tblusers.email_verified_at');
             });
 
@@ -269,14 +272,15 @@ function vpnhoodverify_gatedClientCount(array $settings): int
  */
 function vpnhoodverify_clientarea($vars): array
 {
+    // the owner's sign-in address is the one to confirm, whatever Account Details says
     $clientId = (int) ($_SESSION['uid'] ?? 0);
-    $email = $clientId > 0 ? VerifyGate::clientEmail($clientId) : '';
+    $email = $clientId > 0 ? VerifyGate::ownerEmail($clientId) : '';
 
     $attempted = $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['do'] ?? '') === 'resend';
-    $sent = $attempted && VerifyGate::sendVerificationEmail($email);
+    $sent = $attempted && VerifyGate::sendVerificationEmailToOwner($clientId);
 
     // Someone who confirmed in another tab should not be stuck staring at this page.
-    $verified = $email !== '' && VerifyGate::isEmailVerified($email);
+    $verified = $clientId > 0 && VerifyGate::isClientVerified($clientId);
 
     // The checkout hold carries the invoice on the query string; the resend form
     // posts it back so the pointer survives a round trip.
