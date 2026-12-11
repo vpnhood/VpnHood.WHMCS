@@ -39,9 +39,7 @@ held at load (any method but GET and HEAD), but a sign-in or a password reset. A
 (`index.php?m=<addon>`) is decided at load whatever the method, as its code runs before any
 hook. Scripts outside
 the root folder — payment callbacks, the modules' APIs, single sign-on — are never held.
-`vpnhoodiap`'s page counts as open only as its own confirmation page (no action, or
-`verify-email`); its codes and deletion pages wait. The verification link counts only as
-`/user/verify/<token>`, one token and nothing after it.
+The verification link counts only as `/user/verify/<token>`, one token and nothing after it.
 
 **The gate page's resend** sends a fresh link at most once every five minutes per client and
 five times a day (counted from the activity log line each link leaves), and says so politely
@@ -86,7 +84,9 @@ gate only ever sees the clients it applies to (see *Applies To* below).
   the logged-in client is the order's owner. Anywhere else a redirect-and-exit would kill
   the caller mid-request.
 - **App-store purchases.** `vpnhoodiap`'s `api.php` is not a client-area page and does not
-  go through the cart, so subscriptions bought in the app keep working throughout.
+  go through the cart, so subscriptions bought in the app keep working throughout. The
+  account an app purchase creates or joins reads as confirmed (the store's sign-in vouched
+  for the address), so its buyer is not held on the website either.
 
 ## Settings
 
@@ -120,9 +120,9 @@ five independent ways out, in order of reach:
 2. **Enforce Verification → No.**
 3. **Additional Allowed Pages**, for a page we did not anticipate.
 4. The built-in whitelist: `logout`, `verifyemail`, `password-reset`, `pwreset`, WHMCS's
-   own `/user/verify` handler, this addon's gate page, and `vpnhoodiap`'s pages. The last
-   three are read from what WHMCS serves, not from text in the URL: an addon's page is
-   `index.php?m=<addon>` itself, and the link is WHMCS's `/user/verify/<token>` route in
+   own `/user/verify` handler, and this addon's gate page. The last two are read from what
+   WHMCS serves, not from text in the URL: the gate page is `index.php?m=vpnhoodverify`
+   itself, and the link is WHMCS's `/user/verify/<token>` route in
    any of its URL styles. Another page carrying `m=vpnhoodverify` or `/user/verify` in its
    query string stays gated.
 5. **Fail-open on any exception** — a gate that cannot read its own state does not bar the

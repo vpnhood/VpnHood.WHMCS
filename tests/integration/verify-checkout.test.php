@@ -11,8 +11,8 @@
  *      hook for localAPI('AddOrder')) is never held, whoever it belongs to;
  *   4. the helpers behind it: the order resolves to its client, the gate URL
  *      carries the invoice, and an invoice is only "pending" for its owner;
- *   5. the pages a gated client may still reach: the gate page and vpnhoodiap's
- *      as index.php?m=<addon> itself, WHMCS's /user/verify route in its three URL
+ *   5. the pages a gated client may still reach: the gate page as
+ *      index.php?m=vpnhoodverify itself, WHMCS's /user/verify route in its three URL
  *      styles, and nothing that only carries those words in its URL
  *      (viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all);
  *   6. the gate before the page runs (VerifyGate::loadTimeHoldUrl), posing each
@@ -114,8 +114,6 @@ $open = [
     ['index', '/index.php', '/index.php?m=vpnhoodverify', 'the gate page'],
     ['index', '/index.php', '/index.php?m=vpnhoodverify&invoice=12', 'the gate page with its invoice'],
     ['index', '/index.php', '/?m=vpnhoodverify', 'the gate page at the site root'],
-    ['index', '/index.php', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s page'],
-    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=verify-email', 'vpnhoodiap\'s page by its verify-email action'],
     ['index', '/index.php', '/index.php?rp=/user/verify/abc123', 'the verification link, basic URL'],
     ['index', '/index.php', '/index.php/user/verify/abc123', 'the verification link, friendly index.php URL'],
     ['index', '/index.php', '/user/verify/abc123', 'the verification link, full friendly URL'],
@@ -141,7 +139,8 @@ $shut = [
     ['index', '/index.php', '/index.php/account/paymentmethods?rp=/user/verify/abc', 'a path-info route and another in rp'],
     ['index', '/index.php', '/index.php?m[]=vpnhoodverify', 'a malformed m'],
     ['index', '/index.php', '/index.php?rp=/&m=vpnhoodverify', 'the root route named in rp, carrying m=vpnhoodverify'],
-    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=codes', 'vpnhoodiap\'s codes page'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s codes page'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=verify-email', 'vpnhoodiap\'s page by an action it no longer has'],
     ['index', '/index.php', '/index.php?m=vpnhoodiap&action=delete-account', 'vpnhoodiap\'s deletion page'],
     ['index', '/index.php', '/index.php?rp=/user/verify/abc/def', 'the verification route with more after its token'],
     ['index', '/index.php', '/user/verify/abc/../../account/paymentmethods', 'the verification route walked out of'],
@@ -217,7 +216,7 @@ try {
         ['PUT', '/index.php?rp=/account/paymentmethods', $gate, 'a PUT to a route'],
         ['DELETE', '/index.php?rp=/account/paymentmethods', $gate, 'a DELETE to a route'],
         ['POST', '/index.php?rp=/user/verification/resend', $gate, 'WHMCS\'s own resend route (its banner button is hidden for a held client)'],
-        ['GET', '/index.php?m=vpnhoodiap&action=codes', $gate, 'vpnhoodiap\'s codes page by GET, before that addon\'s code runs'],
+        ['GET', '/index.php?m=vpnhoodiap', $gate, 'vpnhoodiap\'s codes page by GET, before that addon\'s code runs'],
         ['HEAD', '/index.php?m=vpnhoodiap&action=delete-account', $gate, 'vpnhoodiap\'s deletion page by HEAD'],
         ['GET', '/index.php?m=vpnhoodstore', $gate, 'another addon\'s page by GET'],
         ['GET', '/index.php?m[]=vpnhoodverify', $gate, 'a malformed m by GET'],
@@ -229,7 +228,6 @@ try {
     $open = [
         ['GET', '/index.php?m=vpnhoodverify', 'the gate page'],
         ['POST', '/index.php?m=vpnhoodverify', 'the gate page\'s resend'],
-        ['GET', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s page'],
         ['GET', '/index.php?rp=/user/verify/abc123', 'the verification link'],
         ['GET', '/user/verify/abc123', 'the verification link, friendly URL'],
         ['GET', '/logout.php', 'logout'],

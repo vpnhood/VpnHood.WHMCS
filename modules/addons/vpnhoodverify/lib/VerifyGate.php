@@ -500,12 +500,10 @@ class VerifyGate
      * Whether the page being requested is reachable while gated.
      *
      * Besides the always-open set, this module's own gate page is allowed (it is
-     * where we redirect TO), and so is vpnhoodiap's — that addon runs its own
-     * per-account verification gate, and shutting its pages would strand app-store
-     * buyers on a page they cannot leave.
+     * where we redirect TO), and so is the mailed confirmation link.
      *
      * Both are read from what WHMCS actually serves, never from text anywhere in the
-     * URL: an addon's page is index.php?m=<addon> itself, and the mailed link is
+     * URL: the gate page is index.php?m=vpnhoodverify itself, and the mailed link is
      * WHMCS's own /user/verify route. Any other page that merely carries
      * m=vpnhoodverify or "/user/verify" in its query string stays gated:
      * viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all.
@@ -528,12 +526,6 @@ class VerifyGate
         // with a route, index.php serves that route, not the addon m= names
         $module = $_GET['m'] ?? '';
         if ($route === '' && $module === self::MODULE) {
-            return true;
-        }
-        // vpnhoodiap's own gate page alone (no action, or verify-email), its action read as that addon reads it:
-        // never its codes or its deletion page
-        $action = $_REQUEST['action'] ?? '';
-        if ($route === '' && $module === 'vpnhoodiap' && is_string($action) && in_array($action, ['', 'verify-email'], true)) {
             return true;
         }
 
