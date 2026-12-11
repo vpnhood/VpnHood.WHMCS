@@ -37,6 +37,27 @@ class VerifyGate
     private const ALWAYS_ALLOWED = ['logout', 'verifyemail', 'password-reset', 'pwreset'];
 
     /**
+     * What this request already looked up, so the load-time gate, the client-area
+     * hook and the footer don't ask the database again: each client's scope, owner
+     * user and confirmation. Never kept across requests; forget() empties it for a
+     * caller that changes those within one (the tests).
+     */
+    private static array $scopes = [];
+    private static array $owners = [];
+    private static array $verified = [];
+
+    /** Empties this request's lookups (see above). */
+    public static function forget(): void
+    {
+        self::$scopes = self::$owners = self::$verified = [];
+    }
+
+    /** One fresh link every five minutes per client and five a day, so the resend can't flood anyone's inbox. */
+    private const RESEND_GAP_SECONDS = 300;
+    private const RESEND_DAY_LIMIT = 5;
+    private const RESEND_LOG = 'VpnHood! Verify: a fresh confirmation link was sent to the account owner';
+
+    /**
      * Addon settings as WHMCS stored them in tbladdonmodules.
      *
      * Note WHMCS writes a 'yesno' field as 'on' (or nothing at all), not 'yes' —
@@ -93,10 +114,21 @@ class VerifyGate
             return false;
         }
 
-        return Capsule::table('tblclients')
+        $key = $clientId . '|' . $cutoff;
+
+        return self::$scopes[$key] ??= Capsule::table('tblclients')
             ->where('id', $clientId)
             ->where('datecreated', '>=', $cutoff)
             ->exists();
+    }
+
+    /** Whether the gate holds this client now: enforcing, in scope, owner unconfirmed. */
+    public static function isHeld(int $clientId): bool
+    {
+        $settings = self::settings();
+
+        return $clientId > 0 && $settings['enabled'] && self::clientInScope($clientId, $settings)
+            && !self::isClientVerified($clientId);
     }
 
     /** The client's email address, or '' when there is no such client. */
@@ -119,7 +151,15 @@ class VerifyGate
         if ($clientId <= 0) {
             return null;
         }
+        if (array_key_exists($clientId, self::$owners)) {
+            return self::$owners[$clientId];
+        }
 
+        return self::$owners[$clientId] = self::findOwnerUser($clientId);
+    }
+
+    private static function findOwnerUser(int $clientId): ?\WHMCS\User\User
+    {
         $userId = (int) Capsule::table('tblusers_clients')
             ->where('client_id', $clientId)
             ->where('owner', 1)
@@ -136,9 +176,12 @@ class VerifyGate
     /** Whether WHMCS has seen the client's owner confirm their sign-in address. */
     public static function isClientVerified(int $clientId): bool
     {
-        $user = self::ownerUser($clientId);
+        if (!array_key_exists($clientId, self::$verified)) {
+            $user = self::ownerUser($clientId);
+            self::$verified[$clientId] = $user !== null && (bool) $user->emailVerified();
+        }
 
-        return $user !== null && (bool) $user->emailVerified();
+        return self::$verified[$clientId];
     }
 
     /** The address the gate page names and mails: the owner's sign-in address. */
@@ -160,6 +203,32 @@ class VerifyGate
             logModuleCall(self::MODULE, 'sendVerificationEmailToOwner', (string) $clientId, $e->getMessage(), '');
             return false;
         }
+    }
+
+    /**
+     * Why the gate page can't send a fresh link now, or '' when it can: 'recent' within
+     * five minutes of the last one, 'daily' once five went in a day. Counted from the
+     * activity log line each sent link leaves, per client.
+     */
+    public static function resendRefusal(int $clientId): string
+    {
+        $sentSince = fn (int $seconds): int => Capsule::table('tblactivitylog')
+            ->where('userid', $clientId)
+            ->where('description', self::RESEND_LOG)
+            ->where('date', '>=', date('Y-m-d H:i:s', time() - $seconds))
+            ->count();
+
+        if ($sentSince(self::RESEND_GAP_SECONDS) > 0) {
+            return 'recent';
+        }
+
+        return $sentSince(86400) >= self::RESEND_DAY_LIMIT ? 'daily' : '';
+    }
+
+    /** The activity log line that counts a sent link (see resendRefusal). */
+    public static function recordResend(int $clientId): void
+    {
+        logActivity(self::RESEND_LOG, $clientId);
     }
 
     /**
@@ -267,8 +336,8 @@ class VerifyGate
      * away here, unless pageAllowed lets it through. One exception keeps every
      * escape the hook knows: a GET of an index.php route (a WHMCS page such as
      * announcements, which ExtraAllowedPages may name by the page name only the hook
-     * sees) is left to the ClientAreaPage hook, as routes start no payment; a POST to
-     * one is held here, but a sign-in or a password reset. Scripts outside the root
+     * sees) is left to the ClientAreaPage hook, as routes start no payment; any other
+     * method on one is held here, but a sign-in or a password reset. Scripts outside the root
      * folder (payment callbacks, the module APIs, single sign-on) are never held.
      */
     public static function loadTimeHoldUrl(): string
@@ -294,8 +363,8 @@ class VerifyGate
 
         if ($page === 'index') {
             $route = self::frontControllerRoute();
-            $isPost = strtoupper((string) $_SERVER['REQUEST_METHOD']) === 'POST';
-            if ($route !== null && (!$isPost || self::isAlwaysOpenRoute($route))) {
+            $isRead = in_array(strtoupper((string) $_SERVER['REQUEST_METHOD']), ['GET', 'HEAD'], true);
+            if ($route !== null && ($isRead || self::isAlwaysOpenRoute($route))) {
                 return '';
             }
         }
@@ -402,13 +471,20 @@ class VerifyGate
      * are untouched. Matching the exact English sentence is the language guard:
      * anything else — a translation, a lang/overrides/ rewrite — is left as it is.
      */
-    public static function spamHintScript(): string
+    public static function spamHintScript(bool $hideResend = false): string
     {
         $sentence = json_encode(self::WHMCS_VERIFY_BANNER, JSON_THROW_ON_ERROR);
         $hint = json_encode(self::SPAM_HINT, JSON_THROW_ON_ERROR);
 
+        // a held client's resend is the gate page's own, which has its limits; WHMCS's banner
+        // button posts to a route the gate holds, so it would only fail
+        $hide = $hideResend
+            ? 'var r=b.querySelectorAll("#btnResendVerificationEmail,.btn-resend-verify-email");'
+                . 'for(var i=0;i<r.length;i++){r[i].style.display="none";}'
+            : '';
+
         return '<script>(function(){'
-            . 'var b=document.querySelector(".verification-banner.email-verification");if(!b)return;'
+            . 'var b=document.querySelector(".verification-banner.email-verification");if(!b)return;' . $hide
             . 'var w=document.createTreeWalker(b,NodeFilter.SHOW_TEXT),n;'
             . 'while((n=w.nextNode())){if(n.nodeValue.indexOf(' . $sentence . ')!==-1){'
             . 'n.nodeValue=n.nodeValue.replace(' . $sentence . ',' . $sentence . '+' . $hint . ');return;}}'
@@ -446,11 +522,23 @@ class VerifyGate
 
         // with a route, index.php serves that route, not the addon m= names
         $module = $_GET['m'] ?? '';
-        if ($route === '' && is_string($module) && ($module === self::MODULE || $module === 'vpnhoodiap')) {
+        if ($route === '' && $module === self::MODULE) {
+            return true;
+        }
+        // vpnhoodiap's own gate page alone (no action, or verify-email), its action read as that addon reads it:
+        // never its codes or its deletion page
+        $action = $_REQUEST['action'] ?? '';
+        if ($route === '' && $module === 'vpnhoodiap' && is_string($action) && in_array($action, ['', 'verify-email'], true)) {
             return true;
         }
 
-        return str_starts_with($route, '/user/verify/');
+        return self::isVerifyRoute($route);
+    }
+
+    /** WHMCS's own verification link: /user/verify/<token>, one token and nothing after it. */
+    private static function isVerifyRoute(string $route): bool
+    {
+        return preg_match('~^/user/verify/[A-Za-z0-9_-]+$~', $route) === 1;
     }
 
     /**

@@ -54,6 +54,8 @@ test('a new customer is held at checkout, confirms the address, and the invoice 
   await page.waitForURL(GATE_URL, { timeout: 60_000 });
   const invoiceId = Number(page.url().match(GATE_URL)[1]);
   await expect(page.locator('body')).toContainText(HELD_TEXT);
+  // WHMCS's banner button posts to a route the gate holds: hidden, the page's own resend is the one
+  await expect(page.locator('#btnResendVerificationEmail')).toBeHidden();
 
   // the cart's finish page, where the gateway would start a payment for the new invoice, is turned
   // away before its code runs: back at the confirmation page, and the gateway never ran

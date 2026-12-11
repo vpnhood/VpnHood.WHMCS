@@ -35,8 +35,18 @@ hook — the invoice page and the cart's finish page build the gateway's link, a
 may start a payment then; the client area takes its forms. The `ClientAreaPage` hook stays
 as a second line, and is the only one for a GET of an `index.php` route (a WHMCS page whose
 name only that hook sees, so an `ExtraAllowedPages` entry can name it); a POST to a route is
-held at load, but a sign-in or a password reset. Scripts outside the root folder — payment
-callbacks, the modules' APIs, single sign-on — are never held.
+held at load (any method but GET and HEAD), but a sign-in or a password reset. Scripts outside
+the root folder — payment callbacks, the modules' APIs, single sign-on — are never held.
+`vpnhoodiap`'s page counts as open only as its own confirmation page (no action, or
+`verify-email`); its codes and deletion pages wait. The verification link counts only as
+`/user/verify/<token>`, one token and nothing after it.
+
+**The gate page's resend** sends a fresh link at most once every five minutes per client and
+five times a day (counted from the activity log line each link leaves), and says so politely
+otherwise, so it can't be used to flood an inbox. WHMCS's own banner button posts to a route
+the gate holds, so for a held client the footer script hides it; the page's resend is the one.
+A client who typed a wrong address is told to log out and register again with the right one,
+or to mail the **Support Address** setting's address, which needs no account.
 
 **Reworded:** WHMCS's own "Please check your email and follow the link…" banner gets
 *"Can't find it? Check your spam or junk folder."* appended, by a `ClientAreaFooterOutput`
@@ -82,6 +92,7 @@ gate only ever sees the clients it applies to (see *Applies To* below).
 | **Applies To** | `New clients only` (default) or `Every client`. |
 | **New-Client Cutoff** | `YYYY-MM-DD`, stamped with today's date at activation. Backs *New clients only*: clients created before it are never gated. |
 | **Additional Allowed Pages** | Comma-separated page filenames that stay reachable while gated, on top of the built-in list. An escape hatch that needs no deploy. |
+| **Support Address** | Shown on the gate page to a client who typed a wrong address, who can mail it without an account. Empty leaves that line out. |
 
 ### Why the cutoff exists
 

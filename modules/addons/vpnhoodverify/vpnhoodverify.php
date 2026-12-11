@@ -66,6 +66,13 @@ function vpnhoodverify_config(): array
                 'Description'  => 'Comma-separated page filenames that stay reachable while gated, on top of logout, verifyemail and password-reset. An escape hatch for a page we did not anticipate — no deploy needed. Example: contact,announcements',
                 'Default'      => '',
             ],
+            'SupportEmail' => [
+                'FriendlyName' => 'Support Address',
+                'Type'         => 'text',
+                'Size'         => '40',
+                'Description'  => 'Shown on the confirmation page to a client who typed a wrong address, who can mail it without an account. Empty leaves that line out.',
+                'Default'      => '',
+            ],
         ],
     ];
 }
@@ -276,8 +283,18 @@ function vpnhoodverify_clientarea($vars): array
     $clientId = (int) ($_SESSION['uid'] ?? 0);
     $email = $clientId > 0 ? VerifyGate::ownerEmail($clientId) : '';
 
+    // a fresh link at most every five minutes and five a day, so this form can't flood anyone's inbox
     $attempted = $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['do'] ?? '') === 'resend';
-    $sent = $attempted && VerifyGate::sendVerificationEmailToOwner($clientId);
+    $refused = $attempted && $clientId > 0 ? VerifyGate::resendRefusal($clientId) : '';
+    $sent = false;
+    if ($attempted && $refused === '') {
+        $sent = VerifyGate::sendVerificationEmailToOwner($clientId);
+        if ($sent) {
+            VerifyGate::recordResend($clientId);
+        }
+    } elseif ($refused !== '') {
+        logModuleCall(VerifyGate::MODULE, 'resendRefused', (string) $clientId, $refused, '');
+    }
 
     // Someone who confirmed in another tab should not be stuck staring at this page.
     $verified = $clientId > 0 && VerifyGate::isClientVerified($clientId);
@@ -298,6 +315,9 @@ function vpnhoodverify_clientarea($vars): array
             'verified'  => $verified,
             'invoiceId' => $invoiceId,
             'module'    => VerifyGate::MODULE,
+            'refused'   => $refused,
+            'supportEmail' => trim((string) Capsule::table('tbladdonmodules')->where('module', VerifyGate::MODULE)
+                ->where('setting', 'SupportEmail')->value('value')),
         ],
     ];
 }

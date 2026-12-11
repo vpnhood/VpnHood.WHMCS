@@ -68,6 +68,7 @@ function loadTimeHold(string $method, string $uri, int $sessionClientId, string 
     $_SERVER['REQUEST_URI'] = $uri;
     $_GET = [];
     parse_str((string) parse_url($uri, PHP_URL_QUERY), $_GET);
+    $_REQUEST = $_GET;
     $_SESSION['uid'] = $sessionClientId;
     try {
         return VerifyGate::loadTimeHoldUrl();
@@ -83,14 +84,16 @@ function loadTimeHold(string $method, string $uri, int $sessionClientId, string 
 /** Whether the gate lets a request through, with the request posing as the given script and URL. */
 function pageAllowed(string $filename, string $script, string $uri): bool
 {
-    $saved = [$_SERVER['SCRIPT_NAME'] ?? null, $_SERVER['REQUEST_URI'] ?? null, $_GET];
+    $saved = [$_SERVER['SCRIPT_NAME'] ?? null, $_SERVER['REQUEST_URI'] ?? null, $_GET, $_REQUEST];
     $_SERVER['SCRIPT_NAME'] = $script;
     $_SERVER['REQUEST_URI'] = $uri;
+    $_GET = [];
     parse_str((string) parse_url($uri, PHP_URL_QUERY), $_GET);
+    $_REQUEST = $_GET;
     try {
         return VerifyGate::pageAllowed($filename, VerifyGate::settings());
     } finally {
-        [$_SERVER['SCRIPT_NAME'], $_SERVER['REQUEST_URI'], $_GET] = $saved;
+        [$_SERVER['SCRIPT_NAME'], $_SERVER['REQUEST_URI'], $_GET, $_REQUEST] = $saved;
     }
 }
 
@@ -112,6 +115,7 @@ $open = [
     ['index', '/index.php', '/index.php?m=vpnhoodverify&invoice=12', 'the gate page with its invoice'],
     ['index', '/index.php', '/?m=vpnhoodverify', 'the gate page at the site root'],
     ['index', '/index.php', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s page'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=verify-email', 'vpnhoodiap\'s page by its verify-email action'],
     ['index', '/index.php', '/index.php?rp=/user/verify/abc123', 'the verification link, basic URL'],
     ['index', '/index.php', '/index.php/user/verify/abc123', 'the verification link, friendly index.php URL'],
     ['index', '/index.php', '/user/verify/abc123', 'the verification link, full friendly URL'],
@@ -137,6 +141,10 @@ $shut = [
     ['index', '/index.php', '/index.php/account/paymentmethods?rp=/user/verify/abc', 'a path-info route and another in rp'],
     ['index', '/index.php', '/index.php?m[]=vpnhoodverify', 'a malformed m'],
     ['index', '/index.php', '/index.php?rp=/&m=vpnhoodverify', 'the root route named in rp, carrying m=vpnhoodverify'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=codes', 'vpnhoodiap\'s codes page'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap&action=delete-account', 'vpnhoodiap\'s deletion page'],
+    ['index', '/index.php', '/index.php?rp=/user/verify/abc/def', 'the verification route with more after its token'],
+    ['index', '/index.php', '/user/verify/abc/../../account/paymentmethods', 'the verification route walked out of'],
 ];
 foreach ($shut as [$filename, $script, $uri, $what]) {
     pageAllowed($filename, $script, $uri) ? bad("open while gated, but must be gated: $what ($uri)") : ok("gated: $what");
@@ -206,10 +214,14 @@ try {
         ['GET', '/upgrade.php', $gate, 'the upgrade page'],
         ['POST', '/index.php?rp=/account/paymentmethods', $gate, 'a POST to a route'],
         ['POST', '/index.php?m=vpnhoodstore', $gate, 'a POST to another addon\'s page'],
+        ['PUT', '/index.php?rp=/account/paymentmethods', $gate, 'a PUT to a route'],
+        ['DELETE', '/index.php?rp=/account/paymentmethods', $gate, 'a DELETE to a route'],
+        ['POST', '/index.php?rp=/user/verification/resend', $gate, 'WHMCS\'s own resend route (its banner button is hidden for a held client)'],
+        ['GET', '/index.php?m=vpnhoodiap&action=codes', '', 'vpnhoodiap\'s codes page: a GET left to the hook, which gates it (case 5)'],
     ];
     foreach ($held as [$method, $uri, $want, $what]) {
         $got = loadTimeHold($method, $uri, $clientId);
-        $got === $want ? ok("held before the page: $what") : bad("not held before the page as expected: $what ($method $uri gave \"$got\")");
+        $got === $want ? ok("before the page: $what") : bad("not as expected before the page: $what ($method $uri gave \"$got\")");
     }
     $open = [
         ['GET', '/index.php?m=vpnhoodverify', 'the gate page'],
@@ -221,6 +233,7 @@ try {
         ['POST', '/index.php?rp=/password/reset', 'a password reset'],
         ['POST', '/index.php?rp=/login', 'signing in again'],
         ['GET', '/index.php?rp=/announcements', 'a GET of a route, left to the client-area hook'],
+        ['HEAD', '/index.php?rp=/announcements', 'a HEAD of a route, left to the client-area hook'],
         ['GET', '/index.php', 'the home page, left to the client-area hook'],
         ['GET', '/index.php?rp=/account/paymentmethods&m=vpnhoodverify', 'a GET of a route carrying m=vpnhoodverify, left to the hook (which gates it: case 5)'],
     ];
@@ -252,17 +265,54 @@ try {
         VerifyGate::isClientVerified($otherClientId) ? ok('a confirmed owner who changed Account Details stays confirmed') : bad('a confirmed owner was shut out by an Account Details edit');
         loadTimeHold('GET', '/clientarea.php', $otherClientId) === '' ? ok('and is not held before the page') : bad('a confirmed owner was held before the page after an Account Details edit');
         VerifyGate::ownerEmail($otherClientId) === strtolower($otherEmail) ? ok('the gate page names the owner\'s sign-in address') : bad('ownerEmail is ' . VerifyGate::ownerEmail($otherClientId));
+
+        // -- one lookup a request: a confirmed client's page asks the database once ------------
+        VerifyGate::forget();
+        \WHMCS\Database\Capsule::connection()->enableQueryLog();
+        \WHMCS\Database\Capsule::connection()->flushQueryLog();
+        VerifyGate::isHeld($otherClientId);
+        $first = count(\WHMCS\Database\Capsule::connection()->getQueryLog());
+        VerifyGate::isHeld($otherClientId);
+        loadTimeHold('GET', '/clientarea.php', $otherClientId);
+        $again = count(\WHMCS\Database\Capsule::connection()->getQueryLog()) - $first;
+        \WHMCS\Database\Capsule::connection()->disableQueryLog();
+        $first > 0 && $again === 0 ? ok("the gate's lookups are made once a request ($first queries, then none)") : bad("the gate asked again: $first queries, then $again");
     } finally {
         if ($otherClientId > 0) {
             localAPI('DeleteClient', ['clientid' => $otherClientId, 'deleteusers' => true]);
         }
     }
 
+    // -- the gate page's resend: one link every five minutes, five a day ---------------------
+    $logLine = 'VpnHood! Verify: a fresh confirmation link was sent to the account owner';
+    $activity = fn () => \WHMCS\Database\Capsule::table('tblactivitylog')->where('userid', $clientId)->where('description', $logLine);
+    try {
+        VerifyGate::resendRefusal($clientId) === '' ? ok('a first link may go') : bad('a first link was refused: ' . VerifyGate::resendRefusal($clientId));
+        VerifyGate::recordResend($clientId);
+        VerifyGate::resendRefusal($clientId) === 'recent' ? ok('a second link within five minutes is refused') : bad('a second link within five minutes was not refused');
+        $activity()->update(['date' => date('Y-m-d H:i:s', time() - 600)]);
+        VerifyGate::resendRefusal($clientId) === '' ? ok('after five minutes another may go') : bad('refused after five minutes: ' . VerifyGate::resendRefusal($clientId));
+        for ($i = 0; $i < 4; $i++) {
+            VerifyGate::recordResend($clientId);
+        }
+        $activity()->update(['date' => date('Y-m-d H:i:s', time() - 900)]);
+        VerifyGate::resendRefusal($clientId) === 'daily' ? ok('a sixth link in a day is refused') : bad('a sixth link in a day was not refused: ' . VerifyGate::resendRefusal($clientId));
+    } finally {
+        $activity()->delete();
+    }
+
+    // -- WHMCS's banner button is hidden for a held client, kept for anyone else ---------------
+    str_contains(VerifyGate::spamHintScript(true), 'btnResendVerificationEmail') ? ok('the footer script hides the banner\'s Resend for a held client') : bad('the footer script does not hide the banner\'s Resend');
+    str_contains(VerifyGate::spamHintScript(false), 'btnResendVerificationEmail') ? bad('the footer script hides the banner\'s Resend for a client who is not held') : ok('the banner\'s Resend stays for a client who is not held');
+    VerifyGate::forget();
+    VerifyGate::isHeld($clientId) ? ok('the unconfirmed client reads as held') : bad('the unconfirmed client does not read as held');
+
     $user = \WHMCS\User\User::where('email', $email)->first();
     if ($user === null) {
         throw new RuntimeException('no tblusers row for ' . $email);
     }
     $user->setEmailVerificationCompleted();
+    VerifyGate::forget(); // this request's lookups predate the confirmation
     VerifyGate::isEmailVerified($email) ? ok('WHMCS now reads the address as confirmed') : bad('address still unconfirmed after setEmailVerificationCompleted');
     VerifyGate::isClientVerified($clientId) ? ok('and the client\'s owner reads as confirmed') : bad('the client\'s owner still unconfirmed');
     holdUrl($orderId, $invoiceId, 'cart', $clientId) === '' ? ok('confirmed client: checkout continues') : bad('confirmed client was held');

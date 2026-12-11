@@ -154,7 +154,10 @@ enforcement: it owns no tables, keeps no verified-flag of its own, and treats
   GET of an `index.php` route); and the `AfterShoppingCartCheckout` hold that sends an
   unverified client to the gate page instead of the payment gateway. Who is confirmed is
   read from the account's owner user (`tblusers_clients.owner`), never from the account's
-  contact address, which Account Details can change. **Lives
+  contact address, which Account Details can change. The gate page's resend is limited to one
+  link every five minutes and five a day per client, and WHMCS's banner button (whose route the
+  gate holds) is hidden for a held client. A request's lookups (scope, owner, confirmation) are
+  made once per request. **Lives
   inside the addon, not `includes/hooks/`, on purpose:** WHMCS loads an addon's `hooks.php`
   only while that addon is active, which makes deactivation a real kill switch for a module
   whose failure mode is locking every client out of the portal.

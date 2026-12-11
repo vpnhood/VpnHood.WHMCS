@@ -104,7 +104,9 @@ add_hook('ClientAreaPage', 1, function (array $vars) {
 
 /**
  * WHMCS's own "Please check your email and follow the link…" banner never says
- * where the mail usually is. Append the spam hint whenever WHMCS shows that banner.
+ * where the mail usually is. Append the spam hint whenever WHMCS shows that banner,
+ * and for a held client hide the banner's Resend button: it posts to a WHMCS route
+ * the gate holds, and the gate page's own resend (with its limits) is the one.
  *
  * Client-side, because WHMCS 9 gives a ClientAreaPage hook no LANG to rewrite and
  * the only server-side alternative is a lang/overrides/ file, which would not ship
@@ -122,7 +124,8 @@ add_hook('ClientAreaFooterOutput', 1, function (array $vars) {
             return '';
         }
 
-        return VerifyGate::spamHintScript();
+        // a held client gets the gate page's own resend, not WHMCS's banner button (its route is held)
+        return VerifyGate::spamHintScript(VerifyGate::isHeld((int) ($_SESSION['uid'] ?? 0)));
     } catch (\Throwable $e) {
         logModuleCall(VerifyGate::MODULE, 'hook.spamHint', '', $e->getMessage(), '');
         return '';
