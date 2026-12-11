@@ -153,13 +153,17 @@ class VerifyGate
      */
     public static function gateUrl(int $invoiceId = 0): string
     {
-        $systemUrl = rtrim((string) Capsule::table('tblconfiguration')
-            ->where('setting', 'SystemURL')
-            ->value('value'), '/');
-
-        $url = $systemUrl . '/index.php?m=' . self::MODULE;
+        $url = rtrim(self::systemUrl(), '/') . '/index.php?m=' . self::MODULE;
 
         return $invoiceId > 0 ? $url . '&invoice=' . $invoiceId : $url;
+    }
+
+    /** WHMCS's System URL, as an admin set it. */
+    private static function systemUrl(): string
+    {
+        return (string) Capsule::table('tblconfiguration')
+            ->where('setting', 'SystemURL')
+            ->value('value');
     }
 
     /**
@@ -285,6 +289,13 @@ class VerifyGate
      * where we redirect TO), and so is vpnhoodiap's — that addon runs its own
      * per-account verification gate, and shutting its pages would strand app-store
      * buyers on a page they cannot leave.
+     *
+     * Both are read from what WHMCS actually serves, never from text anywhere in the
+     * URL: an addon's page is index.php?m=<addon> itself, and the mailed link is
+     * WHMCS's own /user/verify route. Any other page that merely carries
+     * m=vpnhoodverify or "/user/verify" in its query string stays gated — on
+     * 2026-12-11 viewinvoice.php?id=N&m=vpnhoodverify showed an unconfirmed client
+     * the invoice's Pay button, and its POST started a payment.
      */
     public static function pageAllowed(string $filename, array $settings): bool
     {
@@ -296,15 +307,51 @@ class VerifyGate
             return true;
         }
 
+        $route = self::frontControllerRoute();
+        if ($route === null) {
+            return false;
+        }
+
+        // with a route, index.php serves that route, not the addon m= names
         $module = (string) ($_GET['m'] ?? '');
-        if ($module === self::MODULE || $module === 'vpnhoodiap') {
+        if ($route === '' && ($module === self::MODULE || $module === 'vpnhoodiap')) {
             return true;
         }
 
-        // WHMCS routes the mailed verification link through its own user endpoints,
-        // which do not surface as a filename we can match on.
-        $path = (string) ($_SERVER['REQUEST_URI'] ?? '');
+        return str_starts_with($route, '/user/verify/');
+    }
 
-        return str_contains($path, '/user/verify') || str_contains($path, 'verifyemail');
+    /**
+     * The route WHMCS's front controller serves for this request: '' for index.php
+     * itself, '/user/verify/<token>' for each of the three URL styles WHMCS offers
+     * (index.php?rp=/user/verify/<token>, index.php/user/verify/<token> and
+     * /user/verify/<token>), or null when another script serves the request
+     * (viewinvoice.php, clientarea.php, a module's own file), whatever its URL says.
+     */
+    private static function frontControllerRoute(): ?string
+    {
+        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) !== 'index.php') {
+            return null;
+        }
+
+        $rp = $_GET['rp'] ?? '';
+        if (!is_string($rp)) {
+            return null;
+        }
+        if ($rp !== '') {
+            return $rp;
+        }
+
+        // the path alone, without the site's own folder and the script's name
+        $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $folder = rtrim((string) parse_url(self::systemUrl(), PHP_URL_PATH), '/');
+        if ($folder !== '' && str_starts_with($path, $folder . '/')) {
+            $path = substr($path, strlen($folder));
+        }
+        if (str_starts_with($path, '/index.php')) {
+            $path = substr($path, strlen('/index.php'));
+        }
+
+        return rtrim($path, '/');
     }
 }

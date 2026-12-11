@@ -172,6 +172,9 @@ link — there is nothing to hook), the admin area, API/`localAPI` orders and `v
 checks it is on `cart.php` with the order's owner logged in before acting. The whitelist
 (`logout`, `verifyemail`,
 `password-reset`, WHMCS's `/user/verify`, this addon's page, `vpnhoodiap`'s pages) is
+read from what WHMCS serves, never from text in the URL (an addon's page is
+`index.php?m=<addon>` itself; `viewinvoice.php?id=N&m=vpnhoodverify` is the invoice
+page, gated), and it is
 load-bearing: WHMCS's link expires after 60 minutes and its own recovery advice is to log
 in and request a new one. Any exception fails open.
 

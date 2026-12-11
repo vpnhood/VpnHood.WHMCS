@@ -10,7 +10,11 @@
  *   3. an order created outside the cart (API/admin/CLI — WHMCS fires the same
  *      hook for localAPI('AddOrder')) is never held, whoever it belongs to;
  *   4. the helpers behind it: the order resolves to its client, the gate URL
- *      carries the invoice, and an invoice is only "pending" for its owner.
+ *      carries the invoice, and an invoice is only "pending" for its owner;
+ *   5. the pages a gated client may still reach: the gate page and vpnhoodiap's
+ *      as index.php?m=<addon> itself, WHMCS's /user/verify route in its three URL
+ *      styles, and nothing that only carries those words in its URL (2026-12-11:
+ *      viewinvoice.php?id=N&m=vpnhoodverify reached the Pay button).
  *
  * The hook itself is two lines around VerifyGate::checkoutHoldUrl() — the URL to
  * redirect to, or '' to let WHMCS carry on — so that decision is what gets
@@ -41,6 +45,20 @@ function holdUrl(int $orderId, int $invoiceId, string $as = 'cart', int $session
     }
 }
 
+/** Whether the gate lets a request through, with the request posing as the given script and URL. */
+function pageAllowed(string $filename, string $script, string $uri): bool
+{
+    $saved = [$_SERVER['SCRIPT_NAME'] ?? null, $_SERVER['REQUEST_URI'] ?? null, $_GET];
+    $_SERVER['SCRIPT_NAME'] = $script;
+    $_SERVER['REQUEST_URI'] = $uri;
+    parse_str((string) parse_url($uri, PHP_URL_QUERY), $_GET);
+    try {
+        return VerifyGate::pageAllowed($filename, VerifyGate::settings());
+    } finally {
+        [$_SERVER['SCRIPT_NAME'], $_SERVER['REQUEST_URI'], $_GET] = $saved;
+    }
+}
+
 // -- preconditions --------------------------------------------------------------
 $settings = VerifyGate::settings();
 if (!$settings['enabled']) {
@@ -52,6 +70,37 @@ if ($settings['scope'] === VerifyGate::SCOPE_NEW && !preg_match('/^\d{4}-\d{2}-\
     finish();
 }
 ok('gate enforcing, scope "' . $settings['scope'] . '", cutoff ' . $settings['cutoff']);
+
+// -- the pages a gated client may reach -----------------------------------------------
+$open = [
+    ['index', '/index.php', '/index.php?m=vpnhoodverify', 'the gate page'],
+    ['index', '/index.php', '/index.php?m=vpnhoodverify&invoice=12', 'the gate page with its invoice'],
+    ['index', '/index.php', '/?m=vpnhoodverify', 'the gate page at the site root'],
+    ['index', '/index.php', '/index.php?m=vpnhoodiap', 'vpnhoodiap\'s page'],
+    ['index', '/index.php', '/index.php?rp=/user/verify/abc123', 'the verification link, basic URL'],
+    ['index', '/index.php', '/index.php/user/verify/abc123', 'the verification link, friendly index.php URL'],
+    ['index', '/index.php', '/user/verify/abc123', 'the verification link, full friendly URL'],
+    ['logout', '/logout.php', '/logout.php', 'logout'],
+];
+foreach ($open as [$filename, $script, $uri, $what]) {
+    pageAllowed($filename, $script, $uri) ? ok("open while gated: $what") : bad("gated, but must stay open: $what ($uri)");
+}
+$shut = [
+    ['viewinvoice', '/viewinvoice.php', '/viewinvoice.php?id=12&m=vpnhoodverify', 'an invoice carrying m=vpnhoodverify'],
+    ['viewinvoice', '/viewinvoice.php', '/viewinvoice.php?id=12&m=vpnhoodiap', 'an invoice carrying m=vpnhoodiap'],
+    ['viewinvoice', '/viewinvoice.php', '/viewinvoice.php?id=12&x=/user/verify/abc', 'an invoice carrying /user/verify in its query'],
+    ['viewinvoice', '/viewinvoice.php', '/viewinvoice.php?id=12&verifyemail=1', 'an invoice carrying verifyemail in its query'],
+    ['viewinvoice', '/viewinvoice.php', '/viewinvoice.php/user/verify/abc?id=12', 'an invoice with /user/verify as its path info'],
+    ['clientarea', '/clientarea.php', '/clientarea.php?action=invoices&m=vpnhoodverify', 'the client area carrying m=vpnhoodverify'],
+    ['index', '/index.php', '/index.php?rp=/account/paymentmethods&m=vpnhoodverify', 'a route carrying m=vpnhoodverify'],
+    ['index', '/index.php', '/store/vpnhood-connect?m=vpnhoodverify', 'a friendly route carrying m=vpnhoodverify'],
+    ['index', '/index.php', '/index.php?rp[]=x&m=vpnhoodverify', 'a malformed route carrying m=vpnhoodverify'],
+    ['index', '/index.php', '/index.php?m=vpnhoodstore', 'another addon\'s page'],
+    ['index', '/index.php', '/index.php?rp=/user/verifyx', 'a route that only starts like the verification link'],
+];
+foreach ($shut as [$filename, $script, $uri, $what]) {
+    pageAllowed($filename, $script, $uri) ? bad("open while gated, but must be gated: $what ($uri)") : ok("gated: $what");
+}
 
 $email = 'verify-hold-' . bin2hex(random_bytes(4)) . '@vpnhood.test';
 $clientId = 0;

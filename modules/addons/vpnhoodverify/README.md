@@ -93,7 +93,11 @@ five independent ways out, in order of reach:
 2. **Enforce Verification → No.**
 3. **Additional Allowed Pages**, for a page we did not anticipate.
 4. The built-in whitelist: `logout`, `verifyemail`, `password-reset`, `pwreset`, WHMCS's
-   own `/user/verify` handler, this addon's gate page, and `vpnhoodiap`'s pages.
+   own `/user/verify` handler, this addon's gate page, and `vpnhoodiap`'s pages. The last
+   three are read from what WHMCS serves, not from text in the URL: an addon's page is
+   `index.php?m=<addon>` itself, and the link is WHMCS's `/user/verify/<token>` route in
+   any of its URL styles. Another page carrying `m=vpnhoodverify` or `/user/verify` in its
+   query string stays gated.
 5. **Fail-open on any exception** — a gate that cannot read its own state does not bar the
    door; it logs to the module log and lets the request through.
 
