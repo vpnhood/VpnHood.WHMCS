@@ -316,6 +316,9 @@ function vpnhoodverify_clientarea($vars): array
             'invoiceId' => $invoiceId,
             'module'    => VerifyGate::MODULE,
             'refused'   => $refused,
+            // a client who already ordered keeps the order only on this account: support corrects the address
+            'hasUnpaidInvoice' => $clientId > 0 && Capsule::table('tblinvoices')->where('userid', $clientId)
+                ->where('status', 'Unpaid')->exists(),
             'supportEmail' => trim((string) Capsule::table('tbladdonmodules')->where('module', VerifyGate::MODULE)
                 ->where('setting', 'SupportEmail')->value('value')),
         ],

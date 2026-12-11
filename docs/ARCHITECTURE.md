@@ -154,7 +154,8 @@ enforcement: it owns no tables, keeps no verified-flag of its own, and treats
   GET of an `index.php` route); and the `AfterShoppingCartCheckout` hold that sends an
   unverified client to the gate page instead of the payment gateway. Who is confirmed is
   read from the account's owner user (`tblusers_clients.owner`), never from the account's
-  contact address, which Account Details can change. The gate page's resend is limited to one
+  contact address, which Account Details can change. An addon's page (`index.php?m=<addon>`) is
+  decided at load, as its code runs before any hook. The gate page's resend is limited to one
   link every five minutes and five a day per client, and WHMCS's banner button (whose route the
   gate holds) is hidden for a held client. A request's lookups (scope, owner, confirmation) are
   made once per request. **Lives

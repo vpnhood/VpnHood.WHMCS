@@ -79,10 +79,18 @@
       {/if}
 
       <p class="text-muted">
-        <strong>Typed the wrong address?</strong> Log out and register again with the
-        right one{if $supportEmail}, or write to
-        <a href="mailto:{$supportEmail|escape}">{$supportEmail|escape}</a> from the right
-        address, no account needed{/if}.
+        <strong>Typed the wrong address?</strong>
+        {if $hasUnpaidInvoice}
+          Your order stays with this account, so please don't register again:
+          {if $supportEmail}write to
+          <a href="mailto:{$supportEmail|escape}">{$supportEmail|escape}</a> from the right
+          address, no account needed, and we will correct it.{else}contact our support and
+          we will correct it.{/if}
+        {else}
+          Log out and register again with the right one{if $supportEmail}, or write to
+          <a href="mailto:{$supportEmail|escape}">{$supportEmail|escape}</a> from the right
+          address, no account needed{/if}.
+        {/if}
       </p>
 
       <form method="post" action="index.php?m={$module|escape:'url'}">

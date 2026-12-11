@@ -35,7 +35,9 @@ hook — the invoice page and the cart's finish page build the gateway's link, a
 may start a payment then; the client area takes its forms. The `ClientAreaPage` hook stays
 as a second line, and is the only one for a GET of an `index.php` route (a WHMCS page whose
 name only that hook sees, so an `ExtraAllowedPages` entry can name it); a POST to a route is
-held at load (any method but GET and HEAD), but a sign-in or a password reset. Scripts outside
+held at load (any method but GET and HEAD), but a sign-in or a password reset. An addon's page
+(`index.php?m=<addon>`) is decided at load whatever the method, as its code runs before any
+hook. Scripts outside
 the root folder — payment callbacks, the modules' APIs, single sign-on — are never held.
 `vpnhoodiap`'s page counts as open only as its own confirmation page (no action, or
 `verify-email`); its codes and deletion pages wait. The verification link counts only as
@@ -46,7 +48,9 @@ five times a day (counted from the activity log line each link leaves), and says
 otherwise, so it can't be used to flood an inbox. WHMCS's own banner button posts to a route
 the gate holds, so for a held client the footer script hides it; the page's resend is the one.
 A client who typed a wrong address is told to log out and register again with the right one,
-or to mail the **Support Address** setting's address, which needs no account.
+or to mail the **Support Address** setting's address, which needs no account; one who already
+has an unpaid invoice is told to write to that address instead, as a new registration would
+leave the order behind.
 
 **Reworded:** WHMCS's own "Please check your email and follow the link…" banner gets
 *"Can't find it? Check your spam or junk folder."* appended, by a `ClientAreaFooterOutput`

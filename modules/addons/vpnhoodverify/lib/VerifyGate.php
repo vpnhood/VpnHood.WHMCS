@@ -337,7 +337,8 @@ class VerifyGate
      * escape the hook knows: a GET of an index.php route (a WHMCS page such as
      * announcements, which ExtraAllowedPages may name by the page name only the hook
      * sees) is left to the ClientAreaPage hook, as routes start no payment; any other
-     * method on one is held here, but a sign-in or a password reset. Scripts outside the root
+     * method on one is held here, but a sign-in or a password reset. An addon's page
+     * (index.php?m=<addon>) is decided here, as its code runs before any hook. Scripts outside the root
      * folder (payment callbacks, the module APIs, single sign-on) are never held.
      */
     public static function loadTimeHoldUrl(): string
@@ -362,9 +363,13 @@ class VerifyGate
         }
 
         if ($page === 'index') {
+            // an addon's page (index.php?m=<addon>) runs that addon's code before any hook, and pageAllowed has
+            // already said whether it is one that stays open: decided here, whatever the method. Only a real
+            // route's GET or HEAD is left to the hook, which alone knows its page name.
             $route = self::frontControllerRoute();
             $isRead = in_array(strtoupper((string) $_SERVER['REQUEST_METHOD']), ['GET', 'HEAD'], true);
-            if ($route !== null && ($isRead || self::isAlwaysOpenRoute($route))) {
+            $isAddonPage = $route === '' && ($_GET['m'] ?? '') !== '';
+            if ($route !== null && !$isAddonPage && ($isRead || self::isAlwaysOpenRoute($route))) {
                 return '';
             }
         }

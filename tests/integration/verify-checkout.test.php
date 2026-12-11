@@ -217,7 +217,10 @@ try {
         ['PUT', '/index.php?rp=/account/paymentmethods', $gate, 'a PUT to a route'],
         ['DELETE', '/index.php?rp=/account/paymentmethods', $gate, 'a DELETE to a route'],
         ['POST', '/index.php?rp=/user/verification/resend', $gate, 'WHMCS\'s own resend route (its banner button is hidden for a held client)'],
-        ['GET', '/index.php?m=vpnhoodiap&action=codes', '', 'vpnhoodiap\'s codes page: a GET left to the hook, which gates it (case 5)'],
+        ['GET', '/index.php?m=vpnhoodiap&action=codes', $gate, 'vpnhoodiap\'s codes page by GET, before that addon\'s code runs'],
+        ['HEAD', '/index.php?m=vpnhoodiap&action=delete-account', $gate, 'vpnhoodiap\'s deletion page by HEAD'],
+        ['GET', '/index.php?m=vpnhoodstore', $gate, 'another addon\'s page by GET'],
+        ['GET', '/index.php?m[]=vpnhoodverify', $gate, 'a malformed m by GET'],
     ];
     foreach ($held as [$method, $uri, $want, $what]) {
         $got = loadTimeHold($method, $uri, $clientId);
