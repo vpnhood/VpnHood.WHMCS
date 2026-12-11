@@ -13,8 +13,8 @@
  *      carries the invoice, and an invoice is only "pending" for its owner;
  *   5. the pages a gated client may still reach: the gate page and vpnhoodiap's
  *      as index.php?m=<addon> itself, WHMCS's /user/verify route in its three URL
- *      styles, and nothing that only carries those words in its URL (2026-12-11:
- *      viewinvoice.php?id=N&m=vpnhoodverify reached the Pay button).
+ *      styles, and nothing that only carries those words in its URL
+ *      (viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all).
  *
  * The hook itself is two lines around VerifyGate::checkoutHoldUrl() — the URL to
  * redirect to, or '' to let WHMCS carry on — so that decision is what gets

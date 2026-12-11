@@ -293,9 +293,8 @@ class VerifyGate
      * Both are read from what WHMCS actually serves, never from text anywhere in the
      * URL: an addon's page is index.php?m=<addon> itself, and the mailed link is
      * WHMCS's own /user/verify route. Any other page that merely carries
-     * m=vpnhoodverify or "/user/verify" in its query string stays gated — on
-     * 2026-12-11 viewinvoice.php?id=N&m=vpnhoodverify showed an unconfirmed client
-     * the invoice's Pay button, and its POST started a payment.
+     * m=vpnhoodverify or "/user/verify" in its query string stays gated:
+     * viewinvoice.php?id=N&m=vpnhoodverify is the invoice page, Pay button and all.
      */
     public static function pageAllowed(string $filename, array $settings): bool
     {
