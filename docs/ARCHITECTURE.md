@@ -146,8 +146,10 @@ enforcement: it owns no tables, keeps no verified-flag of its own, and treats
 
 - `vpnhoodverify.php` — settings, `_activate` (stamps the new-client cutoff), `_output`
   (admin status + "clients currently gated" count), `_clientarea` (the gate page).
-- `hooks.php` — the `ClientAreaPage` gate, and the `AfterShoppingCartCheckout` hold that
-  sends an unverified client to the gate page instead of the payment gateway. **Lives
+- `hooks.php` — the `ClientAreaPage` gate, the `AfterShoppingCartCheckout` hold that
+  sends an unverified client to the gate page instead of the payment gateway, and, as the
+  file loads, the hold of a held client's POST to `viewinvoice.php` (a gateway may start a
+  payment while WHMCS builds that page, before any client-area hook fires). **Lives
   inside the addon, not `includes/hooks/`, on purpose:** WHMCS loads an addon's `hooks.php`
   only while that addon is active, which makes deactivation a real kill switch for a module
   whose failure mode is locking every client out of the portal.

@@ -44,6 +44,13 @@ invoice is payable from the client area and the confirmation page links straight
 Nothing else about ordering changes: register-and-order-in-one-step still works, and the
 gate only ever sees the clients it applies to (see *Applies To* below).
 
+**Held, too:** the invoice page's Pay button. WHMCS builds a gateway's link while it builds
+`viewinvoice.php`, and a gateway may start a payment as it answers the Pay button's POST,
+before any client-area hook fires. So `hooks.php` turns a held client's POST to
+`viewinvoice.php` away as WHMCS loads it, before the page runs
+(`VerifyGate::invoicePostHoldUrl`): no payment starts. A held client never sees that page,
+so the POST is never one of theirs to lose.
+
 **Not gated, deliberately:**
 
 - **Registration.** WHMCS creates the client record and *then* mails the link, so there is

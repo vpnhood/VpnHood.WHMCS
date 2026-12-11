@@ -43,6 +43,29 @@ require_once __DIR__ . '/lib/VerifyGate.php';
 
 use WHMCS\Module\Addon\VpnHoodVerify\VerifyGate;
 
+/**
+ * Hold the invoice page's POST before the page runs.
+ *
+ * viewinvoice.php builds the payment gateway's link while it builds the page, and
+ * the gateway answers the Pay button's POST by starting a payment right there,
+ * before ClientAreaPage fires. So a held client's POST is turned away here, as
+ * WHMCS loads this file, and no payment starts; VerifyGate::invoicePostHoldUrl
+ * holds the decision. Same posture as the hooks below: an exception lets the
+ * request through, and the client-area gate still stands behind it.
+ */
+try {
+    $vpnhoodVerifyHold = VerifyGate::invoicePostHoldUrl();
+    if ($vpnhoodVerifyHold !== '') {
+        header('Location: ' . $vpnhoodVerifyHold);
+        exit;
+    }
+} catch (\Throwable $e) {
+    if (function_exists('logModuleCall')) {
+        logModuleCall(VerifyGate::MODULE, 'hooks.invoicePostHold', (string) ($_SESSION['uid'] ?? ''), $e->getMessage(), '');
+    }
+}
+unset($vpnhoodVerifyHold);
+
 add_hook('ClientAreaPage', 1, function (array $vars) {
     $clientId = (int) ($_SESSION['uid'] ?? 0);
     if ($clientId <= 0) {

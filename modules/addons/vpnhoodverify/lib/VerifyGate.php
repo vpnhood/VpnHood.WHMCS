@@ -205,6 +205,50 @@ class VerifyGate
     }
 
     /**
+     * The invoice page's hold, as a decision: where a held client's POST to
+     * viewinvoice.php goes instead, or '' to let WHMCS carry on.
+     *
+     * The invoice page builds the payment gateway's link while it builds the page,
+     * and the gateway answers the Pay button's POST by starting a payment right
+     * there, before ClientAreaPage fires: the client-area gate would turn the client
+     * away only after a payment was made. So hooks.php asks this while WHMCS loads
+     * the hooks, before the page runs. A held client never sees the invoice page,
+     * so any POST of theirs to it is turned away, whatever it carries.
+     */
+    public static function invoicePostHoldUrl(): string
+    {
+        if (defined('ADMINAREA')) {
+            return '';
+        }
+        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) !== 'viewinvoice.php'
+            || strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
+            return '';
+        }
+
+        $clientId = (int) ($_SESSION['uid'] ?? 0);
+        if ($clientId <= 0) {
+            return '';
+        }
+
+        // an admin who opened the invoice page to held clients (Additional Allowed Pages) opened its Pay button too
+        $settings = self::settings();
+        if (!$settings['enabled'] || in_array('viewinvoice', $settings['extraPages'], true)
+            || !self::clientInScope($clientId, $settings)) {
+            return '';
+        }
+
+        $email = self::clientEmail($clientId);
+        if ($email === '' || self::isEmailVerified($email)) {
+            return '';
+        }
+
+        $invoiceId = $_GET['id'] ?? '';
+        $invoiceId = is_string($invoiceId) && ctype_digit($invoiceId) ? (int) $invoiceId : 0;
+
+        return self::gateUrl(self::pendingInvoiceId($clientId, $invoiceId));
+    }
+
+    /**
      * Whether WHMCS itself has seen this address confirmed, read per user from
      * tblusers.email_verified_at. Deliberately independent of the global
      * EnableEmailVerification switch: that setting decides whether WHMCS *mails*
@@ -312,8 +356,8 @@ class VerifyGate
         }
 
         // with a route, index.php serves that route, not the addon m= names
-        $module = (string) ($_GET['m'] ?? '');
-        if ($route === '' && ($module === self::MODULE || $module === 'vpnhoodiap')) {
+        $module = $_GET['m'] ?? '';
+        if ($route === '' && is_string($module) && ($module === self::MODULE || $module === 'vpnhoodiap')) {
             return true;
         }
 
@@ -325,7 +369,10 @@ class VerifyGate
      * itself, '/user/verify/<token>' for each of the three URL styles WHMCS offers
      * (index.php?rp=/user/verify/<token>, index.php/user/verify/<token> and
      * /user/verify/<token>), or null when another script serves the request
-     * (viewinvoice.php, clientarea.php, a module's own file), whatever its URL says.
+     * (viewinvoice.php, clientarea.php, a module's own file), whatever its URL says,
+     * and when the request names two different routes, one in its path and another
+     * in rp: which of them WHMCS serves is not ours to guess, so the gate stays
+     * shut (a mailed link never carries both).
      */
     private static function frontControllerRoute(): ?string
     {
@@ -337,9 +384,8 @@ class VerifyGate
         if (!is_string($rp)) {
             return null;
         }
-        if ($rp !== '') {
-            return $rp;
-        }
+        // rp=/ names the root route: a route all the same, never "no route"
+        $rp = $rp === '' ? '' : (rtrim($rp, '/') ?: '/');
 
         // the path alone, without the site's own folder and the script's name
         $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
@@ -350,7 +396,12 @@ class VerifyGate
         if (str_starts_with($path, '/index.php')) {
             $path = substr($path, strlen('/index.php'));
         }
+        $path = rtrim($path, '/');
 
-        return rtrim($path, '/');
+        if ($rp !== '' && $path !== '' && $rp !== $path) {
+            return null;
+        }
+
+        return $rp !== '' ? $rp : $path;
     }
 }

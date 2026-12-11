@@ -45,6 +45,24 @@ function holdUrl(int $orderId, int $invoiceId, string $as = 'cart', int $session
     }
 }
 
+/** The invoice page's POST hold for a request posing as the given method, script and invoice, with a client signed in. */
+function invoicePostHold(string $method, string $script, int $invoiceId, int $sessionClientId): string
+{
+    $saved = [$_SERVER['REQUEST_METHOD'] ?? null, $_SERVER['SCRIPT_NAME'] ?? null, $_GET, $_SESSION['uid'] ?? null];
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_SERVER['SCRIPT_NAME'] = $script;
+    $_GET = ['id' => (string) $invoiceId];
+    $_SESSION['uid'] = $sessionClientId;
+    try {
+        return VerifyGate::invoicePostHoldUrl();
+    } finally {
+        [$_SERVER['REQUEST_METHOD'], $_SERVER['SCRIPT_NAME'], $_GET, $_SESSION['uid']] = $saved;
+        if ($saved[3] === null) {
+            unset($_SESSION['uid']);
+        }
+    }
+}
+
 /** Whether the gate lets a request through, with the request posing as the given script and URL. */
 function pageAllowed(string $filename, string $script, string $uri): bool
 {
@@ -80,6 +98,7 @@ $open = [
     ['index', '/index.php', '/index.php?rp=/user/verify/abc123', 'the verification link, basic URL'],
     ['index', '/index.php', '/index.php/user/verify/abc123', 'the verification link, friendly index.php URL'],
     ['index', '/index.php', '/user/verify/abc123', 'the verification link, full friendly URL'],
+    ['index', '/index.php', '/user/verify/abc123?rp=/user/verify/abc123', 'the verification link named twice alike'],
     ['logout', '/logout.php', '/logout.php', 'logout'],
 ];
 foreach ($open as [$filename, $script, $uri, $what]) {
@@ -97,6 +116,10 @@ $shut = [
     ['index', '/index.php', '/index.php?rp[]=x&m=vpnhoodverify', 'a malformed route carrying m=vpnhoodverify'],
     ['index', '/index.php', '/index.php?m=vpnhoodstore', 'another addon\'s page'],
     ['index', '/index.php', '/index.php?rp=/user/verifyx', 'a route that only starts like the verification link'],
+    ['index', '/index.php', '/store/vpnhood-connect?rp=/user/verify/abc', 'a route in the path and another in rp'],
+    ['index', '/index.php', '/index.php/account/paymentmethods?rp=/user/verify/abc', 'a path-info route and another in rp'],
+    ['index', '/index.php', '/index.php?m[]=vpnhoodverify', 'a malformed m'],
+    ['index', '/index.php', '/index.php?rp=/&m=vpnhoodverify', 'the root route named in rp, carrying m=vpnhoodverify'],
 ];
 foreach ($shut as [$filename, $script, $uri, $what]) {
     pageAllowed($filename, $script, $uri) ? bad("open while gated, but must be gated: $what ($uri)") : ok("gated: $what");
@@ -150,6 +173,15 @@ try {
     holdUrl($orderId, $invoiceId, 'cart', $clientId + 1) === '' ? ok('cart.php with another client logged in: not held') : bad('held for a session that is not the order\'s owner');
     holdUrl($orderId, $invoiceId, 'cart', 0) === '' ? ok('cart.php with nobody logged in: not held') : bad('held without a logged-in owner');
 
+    // -- the invoice page's POST, held before the gateway can start a payment ------------
+    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, $clientId) === $expected ? ok('unconfirmed client\'s POST to the invoice: held, to the gate with the invoice') : bad('unconfirmed client\'s POST to the invoice was not held');
+    $foreignInvoiceId = (int) \WHMCS\Database\Capsule::table('tblinvoices')->where('userid', '!=', $clientId)->where('status', 'Unpaid')->value('id');
+    $foreignInvoiceId > 0 ? ok("another client's unpaid invoice $foreignInvoiceId to post to") : bad('no other client\'s unpaid invoice on this WHMCS to test with');
+    invoicePostHold('POST', '/viewinvoice.php', $foreignInvoiceId, $clientId) === VerifyGate::gateUrl() ? ok('POST to another client\'s unpaid invoice: held, to the bare gate') : bad('POST to a foreign invoice not held to the bare gate');
+    invoicePostHold('GET', '/viewinvoice.php', $invoiceId, $clientId) === '' ? ok('a GET of the invoice is left to the client-area gate') : bad('a GET was held before the page');
+    invoicePostHold('POST', '/clientarea.php', $invoiceId, $clientId) === '' ? ok('a POST to another page is not this hold\'s') : bad('a POST to clientarea.php was held');
+    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, 0) === '' ? ok('a POST with nobody signed in is left to WHMCS') : bad('a POST with nobody signed in was held');
+
     $user = \WHMCS\User\User::where('email', $email)->first();
     if ($user === null) {
         throw new RuntimeException('no tblusers row for ' . $email);
@@ -157,6 +189,7 @@ try {
     $user->setEmailVerificationCompleted();
     VerifyGate::isEmailVerified($email) ? ok('WHMCS now reads the address as confirmed') : bad('address still unconfirmed after setEmailVerificationCompleted');
     holdUrl($orderId, $invoiceId, 'cart', $clientId) === '' ? ok('confirmed client: checkout continues') : bad('confirmed client was held');
+    invoicePostHold('POST', '/viewinvoice.php', $invoiceId, $clientId) === '' ? ok('confirmed client\'s POST to the invoice goes on') : bad('confirmed client\'s POST to the invoice was held');
 
     // an order that does not exist is let through, never held
     holdUrl(0, 0, 'cart', $clientId) === '' ? ok('unknown order: checkout continues') : bad('unknown order was held');
