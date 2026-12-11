@@ -5,7 +5,7 @@ function vpnhoodconfig_config()
     return [
         'name'        => 'VpnHood! MANAGER Configuration',
         'description' => 'Global settings for VpnHood! MANAGER module',
-        'version'     => '1.2.36',
+        'version'     => '1.2.37',
         'author'      => 'VpnHood',
 
         'fields' => [
