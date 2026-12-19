@@ -16,10 +16,16 @@ export function setState(scenario) {
   }
 
   const password = process.env.E2E_CLIENT_PASSWORD ?? '';
-  const output = execFileSync('ssh',
-    ['-i', sshKey, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', sshHost,
-      `E2E_CLIENT_PASSWORD='${password}' php ~/tmp/e2e-state.php ${scenario}`],
-    { encoding: 'utf8' });
+  let output;
+  try {
+    output = execFileSync('ssh',
+      ['-i', sshKey, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', sshHost,
+        `E2E_CLIENT_PASSWORD='${password}' php ~/tmp/e2e-state.php ${scenario}`],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    // Node's own error quotes the command line, and the password with it
+    throw new Error(`e2e-state.php ${scenario} failed: ${error.stderr}`);
+  }
   const lastLine = output.trim().split('\n').pop();
   return JSON.parse(lastLine);
 }

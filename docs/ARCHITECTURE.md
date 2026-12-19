@@ -75,6 +75,22 @@ Global settings store (API Key, Project ID, API Address, reseller restriction se
 `includes/hooks/vpnhoodstore-restrict-user-group-products.php`, the refund memory's months and
 the ticket-IP option below.
 
+### `includes/hooks/vpnhoodstore-restrict-user-group-products.php` — products for some clients only
+The product groups in **Restricted Product Group Names** (VpnHood! MANAGER Configuration) are for the
+**Allowed Client Groups** alone, such as resellers. Everyone else sees none of their products or prices:
+
+- the store's menus leave the groups out;
+- the cart drops their products (`PreCalculateCartTotals`; see *The cart guard must not fire on a Hub
+  order*);
+- the groups' pages are closed (`ClientAreaPage`, by the page's `gid`, so every form of the address is
+  covered): a visitor gets WHMCS's sign-in, which brings them back to the page, and a customer goes to
+  the client area;
+- WHMCS's feeds (`feeds/productsinfo.php`, `feeds/productpricing.php`) answer for their products as for
+  an unknown id. Feeds run no client-area hook, so this is decided as the file loads.
+
+WHMCS 9's storefront API (`/api/v2/`) also lists products and is not covered: an install that does not
+use it should refuse that path. Covered by `tests/e2e/restricted-group.spec.mjs`.
+
 ### `includes/hooks/` — the refund hooks
 Two `InvoiceRefunded` hooks, which ship with every hub install:
 

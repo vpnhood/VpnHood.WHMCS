@@ -19,7 +19,9 @@ Playwright-driven scripts against the dev WHMCS, which `<Vh root>/.user/whmcs/de
   unticked keeps the key enabled and the service Active, ticked ends both. It signs in to the
   admin area with `adminUser`/`adminPassword`. `ticket-ip` opens a ticket from the client area
   with Clear Ticket IP Addresses off (WHMCS keeps the IP and shows it) and on (none kept, none
-  shown).
+  shown). `restricted-group` opens a restricted product group's page as a visitor, a customer and a
+  reseller, and asks WHMCS's feeds for its products; it sets the two restriction settings for its run
+  and puts them back.
 
   A cart test must order a product whose group leaves at least one payment method, since
   WHMCS refuses an order whose product group disables every gateway.

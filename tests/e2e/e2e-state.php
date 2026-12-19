@@ -22,7 +22,12 @@
  * `newest-ticket` prints the client's newest ticket and whether it keeps an IP; `drop-tickets`
  * deletes the client's tickets (`clean` does too).
  *
- * Usage: E2E_CLIENT_PASSWORD=… php e2e-state.php <clean|onetime-key|renewing|bulk|paid-key|service-state <id>|held-client|verify-token <email>|drop-verify-clients|ticket-ip-setting <on|off|unset>|newest-ticket|drop-tickets>
+ * `restrict-group` makes the resellers' product group a restricted one (VpnHood! MANAGER Configuration),
+ * open to the first client group alone, and prints it with a product inside and one outside it;
+ * `reseller-client <on|off>` puts the client into that client group or into none. `clean` undoes both:
+ * the settings found are kept beside this script until then, so an aborted run is undone by the next.
+ *
+ * Usage: E2E_CLIENT_PASSWORD=… php e2e-state.php <clean|onetime-key|renewing|bulk|paid-key|service-state <id>|held-client|verify-token <email>|drop-verify-clients|ticket-ip-setting <on|off|unset>|newest-ticket|drop-tickets|restrict-group|reseller-client <on|off>>
  */
 
 /**
@@ -57,6 +62,8 @@ const E2E_EMAIL = 'e2e-buyer@vpnhood.test';
 const PID_ONETIME = 15;   // reseller-one-month-premium-code (vpnhoodstore, onetime)
 const PID_RECURRING = 16; // reseller-one-month-premium-code-subscription (vpnhoodstore, recurring)
 const PID_BULK = 33;      // reseller-bulk-csv-premium-code (vpnhoodstore, CSV delivery)
+const RESTRICTION_SETTINGS = ['AllowedClientGroups', 'RestrictedProductGroupNames'];
+const SAVED_RESTRICTION = __DIR__ . '/e2e-restriction.json';
 
 function fail(string $message): void
 {
@@ -71,6 +78,31 @@ function api(string $command, array $params): array
         fail("$command failed: " . json_encode($result));
     }
     return $result;
+}
+
+/** The restriction settings of VpnHood! MANAGER Configuration as stored, null for one with no row. */
+function restrictionSettings(): array
+{
+    $stored = Capsule::table('tbladdonmodules')->where('module', 'vpnhoodconfig')
+        ->whereIn('setting', RESTRICTION_SETTINGS)->pluck('value', 'setting')->all();
+    return array_merge(array_fill_keys(RESTRICTION_SETTINGS, null), $stored);
+}
+
+function saveRestrictionSettings(array $values): void
+{
+    Capsule::table('tbladdonmodules')->where('module', 'vpnhoodconfig')->whereIn('setting', RESTRICTION_SETTINGS)->delete();
+    foreach (array_filter($values, fn ($value) => $value !== null) as $setting => $value) {
+        Capsule::table('tbladdonmodules')->insert(['module' => 'vpnhoodconfig', 'setting' => $setting, 'value' => $value]);
+    }
+}
+
+/** Put back the settings `restrict-group` found. */
+function undoRestriction(): void
+{
+    if (is_file(SAVED_RESTRICTION)) {
+        saveRestrictionSettings(json_decode(file_get_contents(SAVED_RESTRICTION), true, 512, JSON_THROW_ON_ERROR));
+        unlink(SAVED_RESTRICTION);
+    }
 }
 
 /** Place an order for the e2e client; returns [orderId, serviceId, invoiceId]. */
@@ -187,7 +219,34 @@ switch ($scenario) {
             Capsule::table('tblinvoiceitems')->where('invoiceid', (int) $invoiceId)->delete();
             Capsule::table('tblinvoices')->where('id', (int) $invoiceId)->delete();
         }
+        Capsule::table('tblclients')->where('id', $clientId)->update(['groupid' => 0]);
+        undoRestriction();
         echo json_encode(['clientId' => $clientId, 'cleaned' => count($services), 'tickets' => dropTickets($clientId)]) . "\n";
+        break;
+
+    case 'restrict-group':
+        $product = Capsule::table('tblproducts')->where('id', PID_ONETIME)->first(['id', 'gid', 'name']);
+        $group = Capsule::table('tblproductgroups')->where('id', $product->gid)->first(['id', 'name', 'slug']);
+        if (!is_file(SAVED_RESTRICTION)) {
+            file_put_contents(SAVED_RESTRICTION, json_encode(restrictionSettings(), JSON_THROW_ON_ERROR));
+        }
+        saveRestrictionSettings([
+            'AllowedClientGroups'         => (string) Capsule::table('tblclientgroups')->orderBy('id')->value('id'),
+            'RestrictedProductGroupNames' => (string) $group->name,
+        ]);
+        $public = Capsule::table('tblproducts as p')->join('tblproductgroups as g', 'g.id', '=', 'p.gid')
+            ->where('g.id', '!=', $group->id)->where('p.hidden', 0)->where('g.hidden', 0)->where('p.servertype', 'vpnhoodstore')
+            ->orderBy('p.id')->first(['p.id', 'p.name', 'g.slug']);
+        echo json_encode([
+            'group'   => ['id' => (int) $group->id, 'slug' => (string) $group->slug],
+            'product' => ['id' => (int) $product->id, 'name' => (string) $product->name],
+            'public'  => ['id' => (int) $public->id, 'name' => (string) $public->name, 'slug' => (string) $public->slug],
+        ]) . "\n";
+        break;
+    case 'reseller-client':
+        $clientGroupId = ($argv[2] ?? '') === 'on' ? (int) restrictionSettings()['AllowedClientGroups'] : 0;
+        Capsule::table('tblclients')->where('id', $clientId)->update(['groupid' => $clientGroupId]);
+        echo json_encode(['clientId' => $clientId, 'clientGroupId' => $clientGroupId]) . "\n";
         break;
 
     case 'ticket-ip-setting':

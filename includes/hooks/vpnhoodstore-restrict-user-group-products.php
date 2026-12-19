@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 if (!defined('WHMCS')) {
     die('You cannot access this file directly.');
@@ -90,6 +90,36 @@ add_hook('PreCalculateCartTotals', 200, function($vars) {
 });
 
 /**
+ * Closed Group Page
+ *
+ * WHMCS serves a restricted group's page, prices and all, to anyone who knows its address: the menu
+ * filter only takes the link away. A visitor is asked to sign in and comes back here, so a
+ * reseller's link works signed out too. A product's own address leads to the cart, which the guard
+ * above empties.
+ */
+add_hook('ClientAreaPage', 1, function (array $vars) {
+    if (!isClosedGroupPage((int) ($vars['gid'] ?? 0))) {
+        return [];
+    }
+
+    (new \WHMCS\ClientArea())->requireLogin(); // ends the request for a visitor
+    header('Location: ' . rtrim((string) ($vars['systemurl'] ?? ''), '/') . '/clientarea.php');
+    exit;
+});
+
+/**
+ * Closed Product Feeds
+ *
+ * WHMCS's feeds (feeds/productsinfo.php, feeds/productpricing.php) print any product's name and price
+ * by its id and run no client-area hook, so this answers as the file loads, with what a feed says of
+ * an unknown id. A reseller gets the same: a feed is for a public page.
+ */
+if (isClosedProductFeed((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''), (int) App::getFromRequest('pid'))) {
+    echo "document.write('Product ID Not Found');";
+    exit;
+}
+
+/**
  * Menu Filter
  */
 function removeMenuBasedOnUserGroup($menuContainer, $settings): void {
@@ -105,6 +135,44 @@ function removeMenuBasedOnUserGroup($menuContainer, $settings): void {
             $menuContainer->removeChild($item);
         }
     }
+}
+
+/**
+ * Whether a page lists a restricted group to someone who may not see it
+ */
+function isClosedGroupPage(int $groupId): bool {
+    $settings = get_vpnhoodstore_addon_params();
+
+    return $settings
+        && isRestrictedProductGroup($groupId, $settings)
+        && !isResellerUser($settings->allowedClientGroups);
+}
+
+/**
+ * Whether the request is one of WHMCS's feeds asked for a restricted product
+ */
+function isClosedProductFeed(string $scriptFile, int $productId): bool {
+    if ($productId <= 0 || basename(dirname($scriptFile)) !== 'feeds') {
+        return false;
+    }
+
+    $settings = get_vpnhoodstore_addon_params();
+    $groupId = (int) Capsule::table('tblproducts')->where('id', $productId)->value('gid');
+
+    return $settings && isRestrictedProductGroup($groupId, $settings);
+}
+
+/**
+ * Whether a product group is one of the Restricted Product Group Names
+ */
+function isRestrictedProductGroup(int $groupId, object $settings): bool {
+    if ($groupId <= 0) {
+        return false;
+    }
+
+    $name = Capsule::table('tblproductgroups')->where('id', $groupId)->value('name');
+
+    return in_array($name, $settings->restrictedProductGroupNames, true);
 }
 
 /**
