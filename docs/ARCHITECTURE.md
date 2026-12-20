@@ -54,6 +54,12 @@ in the order `_ConfigOptions` declares them:
 | `configoption5` | Access Token Groups | accessTokenGroupId, `0` = None |
 | `configoption6` | Brand | Manager brand ID; blank uses the project default |
 
+The profile, group and brand ids are the Manager's GUIDs. Products set up before it gave GUIDs have its older numbers
+saved, which it still takes. WHMCS selects a dropdown's option by its key, shows the first option where none matches, and
+saves that with the product, so `vpnhoodstore_keepSavedOption` puts a saved number in the place of its GUID in the list,
+and lists an id the Manager no longer has as unavailable. Compare such an id only after
+`ApiService::currentBrandId` (or its two siblings) has turned it into the id the lists give.
+
 > **Inserting or reordering a field shifts every slot after it.** WHMCS does not migrate
 > existing rows, so any product saved under the old layout keeps its old values in the old
 > slots and must be re-saved in the admin UI. `configoption4`/`configoption5` were introduced
@@ -259,6 +265,7 @@ mod_vpnhood_partner_products
 
 mod_vpnhood_partner_brands
   id, partner_id (→ mod_vpnhood_partners.id), brand_id (the access server's brand), created_at
+  — brand_id stays as it was granted: an older grant has the brand's number from before the Manager gave GUIDs
   UNIQUE(partner_id, brand_id) — a brand may be granted to any number of partners
   getBrands lists only the partner's grants that still exist in the Manager project.
   Names and the default brand identity come from the Manager.

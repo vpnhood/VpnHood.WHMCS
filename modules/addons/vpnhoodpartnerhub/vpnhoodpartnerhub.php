@@ -533,23 +533,26 @@ function vpnhoodpartnerhub_renderBrands(PartnerRepository $repo, string $modulel
     }
     $defaultBrandId = null;
     $names = [];
+    $held = $repo->partnerBrandIds((int) $partner['id']);
+    $heldIds = $held; // as the access manager gives them now
     try {
         $catalog = $repo->brandCatalog();
+        $heldIds = array_map($repo->currentBrandId(...), $held);
         $defaultBrandId = $catalog['defaultBrandId'];
         $names = $catalog['names'];
     } catch (\Throwable $e) {
         echo '<div class="alert alert-danger">Could not load the brands: ' . htmlspecialchars($e->getMessage()) . '</div>';
     }
-    $held = $repo->partnerBrandIds((int) $partner['id']);
 
     echo '<p class="help-block">The partner can order only the brands you grant here. Multiple partners may share a brand.</p>';
     echo '<table class="table table-condensed"><thead><tr><th>Brand</th><th>Id</th><th></th></tr></thead><tbody>';
     if ($held === []) {
         echo '<tr><td colspan="3" class="text-muted">No brands granted.</td></tr>';
     }
-    foreach ($held as $brandId) {
+    foreach ($held as $i => $brandId) {
         echo '<tr>'
-            . '<td>' . htmlspecialchars($names[$brandId] ?? '(unavailable)') . ($brandId === $defaultBrandId ? ' (project default)' : '') . '</td>'
+            . '<td>' . htmlspecialchars($names[$heldIds[$i]] ?? '(unavailable)')
+            . ($heldIds[$i] === $defaultBrandId ? ' (project default)' : '') . '</td>'
             . '<td><code>' . htmlspecialchars($brandId) . '</code></td>'
             . '<td><form method="post" action="' . $modulelink . '" style="margin:0" onsubmit="return confirm('
             . '\'Remove this brand? The keys sold with it keep it; the partner can no longer order it.\');">'
@@ -565,7 +568,7 @@ function vpnhoodpartnerhub_renderBrands(PartnerRepository $repo, string $modulel
     if ($defaultBrandId === null) {
         return;
     }
-    $available = array_diff_key($names, array_flip($held));
+    $available = array_diff_key($names, array_flip($heldIds));
     if ($available === []) {
         echo '<p class="text-muted">This partner already has every brand in the project.</p>';
         return;

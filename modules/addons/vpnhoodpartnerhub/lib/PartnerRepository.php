@@ -23,6 +23,7 @@ class PartnerRepository
     public const MAX_BRAND_ID_LENGTH = 40;
 
     private ?array $brandCatalog = null;
+    private ?ApiService $apiService = null;
 
     /** Fetch addon settings (stored by WHMCS in tbladdonmodules). */
     public function settings(): array
@@ -174,14 +175,40 @@ class PartnerRepository
             return ['names' => [], 'defaultBrandId' => null];
         }
         try {
-            return $this->brandCatalog ??= (new ApiService())->getBrandCatalog();
+            return $this->brandCatalog ??= $this->apiService()->getBrandCatalog();
         } catch (\Throwable $e) {
-            logModuleCall('vpnhoodpartnerhub', 'brands', '', $e->getMessage());
-            throw new ApiException('The access manager brands are temporarily unavailable.', 503, 'brands_unavailable');
+            throw $this->brandsUnavailable($e);
         }
     }
 
-    /** @return string[] the brand ids this partner holds, oldest first */
+    /**
+     * The catalog's id of a brand granted, bought or sent by the number the access manager gave it before its GUID;
+     * any other id as it is. Partners' shops have those numbers saved, so both name the brand, always.
+     */
+    public function currentBrandId(string $brandId): string
+    {
+        if (!ctype_digit($brandId) || isset($this->brandCatalog()['names'][$brandId])) {
+            return $brandId;
+        }
+        try {
+            return $this->apiService()->currentBrandId($brandId);
+        } catch (\Throwable $e) {
+            throw $this->brandsUnavailable($e);
+        }
+    }
+
+    private function apiService(): ApiService
+    {
+        return $this->apiService ??= new ApiService();
+    }
+
+    private function brandsUnavailable(\Throwable $e): ApiException
+    {
+        logModuleCall('vpnhoodpartnerhub', 'brands', '', $e->getMessage());
+        return new ApiException('The access manager brands are temporarily unavailable.', 503, 'brands_unavailable');
+    }
+
+    /** @return string[] the brand ids this partner holds, as they were granted, oldest first */
     public function partnerBrandIds(int $partnerId): array
     {
         if (!$this->hasBrands()) {
@@ -193,13 +220,17 @@ class PartnerRepository
 
     public function partnerHasBrand(int $partnerId, string $brandId): bool
     {
-        return $this->hasBrands() && Capsule::table(self::BRANDS_TABLE)
-            ->where('partner_id', $partnerId)->where('brand_id', $brandId)->exists();
+        $granted = $this->partnerBrandIds($partnerId);
+        return in_array($brandId, $granted, true)
+            || in_array($this->currentBrandId($brandId), array_map($this->currentBrandId(...), $granted), true);
     }
 
     /** Grant an existing brand. A duplicate grant has no effect even when two admins race. */
     public function assignBrand(int $partnerId, string $brandId): void
     {
+        if ($this->partnerHasBrand($partnerId, $brandId)) {
+            return; // under its older number, which the partner's shop has saved
+        }
         Capsule::table(self::BRANDS_TABLE)->insertOrIgnore([
             'partner_id' => $partnerId,
             'brand_id'   => $brandId,

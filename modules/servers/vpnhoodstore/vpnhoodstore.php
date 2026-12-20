@@ -41,6 +41,9 @@ function vpnhoodstore_ConfigOptions(array $params = []): array {
         foreach ($accessTokenProfiles as $item) {
             $accessTokenProfileOptions[$item->accessTokenProfileId] = $item->accessTokenProfileName;
         }
+        $accessTokenProfileOptions = vpnhoodstore_keepSavedOption($accessTokenProfileOptions,
+            vpnhoodstore_savedOption($params, 'configoption3'), $apiService->currentAccessTokenProfileId(...),
+            'Configured profile (unavailable)');
 
         // Build options array from access token groups.
         $accessTokenGroupOptions = [];
@@ -48,6 +51,9 @@ function vpnhoodstore_ConfigOptions(array $params = []): array {
         foreach ($accessTokenGroups as $item) {
             $accessTokenGroupOptions[$item->accessTokenGroupId] = $item->accessTokenGroupName;
         }
+        $accessTokenGroupOptions = vpnhoodstore_keepSavedOption($accessTokenGroupOptions,
+            vpnhoodstore_savedOption($params, 'configoption5'), $apiService->currentAccessTokenGroupId(...),
+            'Configured group (unavailable)');
 
         // Build options array for token delivery methods. Keys are explicit because WHMCS
         // stores the *key* in configoptionN, and Helper::isCsvTokenDelivery() compares on it.
@@ -106,6 +112,39 @@ function vpnhoodstore_ConfigOptions(array $params = []): array {
     }
 }
 
+/** A product's saved setting; WHMCS does not always hand it over while it renders the Module Settings. */
+function vpnhoodstore_savedOption(array $params, string $name): string {
+    $productId = (int) ($params['pid'] ?? ($_REQUEST['id'] ?? 0));
+    return trim((string) ($productId > 0
+        ? Capsule::table('tblproducts')->where('id', $productId)->value($name)
+        : ($params[$name] ?? '')));
+}
+
+/**
+ * The saved choice stays the selected one. WHMCS selects by the option's key, shows the first option where no key
+ * matches, and then saves that one with the product. So an id saved as a number, before the Manager gave GUIDs, takes
+ * the place of its GUID in the list, and one the Manager no longer has is listed as unavailable.
+ */
+function vpnhoodstore_keepSavedOption(array $options, string $saved, callable $currentId, string $unavailable): array {
+    if ($saved === '' || isset($options[$saved])) {
+        return $options;
+    }
+    try {
+        $current = $currentId($saved);
+    } catch (Exception $e) {
+        logModuleCall('vpnhoodstore', __FUNCTION__, $saved, $e->getMessage());
+        $current = $saved;
+    }
+    if (!isset($options[$current])) {
+        return $options + [$saved => $unavailable];
+    }
+    $kept = [];
+    foreach ($options as $id => $name) {
+        $kept[(string) $id === $current ? $saved : $id] = $name;
+    }
+    return $kept;
+}
+
 /** Keep the other settings editable, including any saved brand, while the Manager catalog is unavailable. */
 function vpnhoodstore_brandOption(ApiService $apiService, array $params): array {
     $description = 'Choose the brand of the keys this product sells. Leave blank to use the project default.';
@@ -118,12 +157,8 @@ function vpnhoodstore_brandOption(ApiService $apiService, array $params): array 
         $description .= ' The brand list is temporarily unavailable.';
     }
 
-    $productId = (int) ($params['pid'] ?? ($_REQUEST['id'] ?? 0));
-    $savedBrand = (string) ($params['configoption6'] ?? ($productId > 0
-        ? Capsule::table('tblproducts')->where('id', $productId)->value('configoption6') : ''));
-    if ($savedBrand !== '' && !isset($options[$savedBrand])) {
-        $options[$savedBrand] = 'Configured brand (unavailable)';
-    }
+    $options = vpnhoodstore_keepSavedOption($options, vpnhoodstore_savedOption($params, 'configoption6'),
+        $apiService->currentBrandId(...), 'Configured brand (unavailable)');
 
     return [
         'FriendlyName' => 'Brand',
@@ -165,7 +200,10 @@ function vpnhoodstore_scalingServiceNotice(array $params): string {
 
 function vpnhoodstore_CreateAccount(array $params): string {
     try {
-        $accessTokenGroupId = (int)$params['configoption5'] === 0 ? null : $params['configoption5']; // "None" is key 0 (falsy) -> no group
+        $accessTokenGroupId = trim((string) $params['configoption5']);
+        if ($accessTokenGroupId === '' || $accessTokenGroupId === '0') { // "None" is key 0
+            $accessTokenGroupId = null;
+        }
         $count = (int)($params['qty']);
 
         $isOneTimeProduct = $params['model']->product->paytype === "onetime"; //Check if the product is one time payment

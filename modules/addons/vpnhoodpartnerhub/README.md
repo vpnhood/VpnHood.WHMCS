@@ -306,6 +306,8 @@ for existing clients.
 - Use `orderForBrand` and `linkOrderForBrand` with an explicit ID once `getBrands` returns a
   non-null `defaultBrandId`. These actions fail safely on older Hubs that can ignore `brandId`
   in the ordinary `order` action. Existing clients can still call `order` and `linkOrder`.
+- A brand's ID is a GUID. One granted while the Manager gave numbers keeps its number in `getBrands`, as the partner's
+  products have it saved, and the Hub takes either form of a brand's ID in every action.
 - Revocation stops new purchases. Already paid purchases still replay or link to the same key.
   A historical default purchase with no stored `brand_id` also matches an explicit default ID.
 - For direct `vpnhoodstore` sales, select **Brand** in the product's module settings. Existing

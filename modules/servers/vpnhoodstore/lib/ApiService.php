@@ -11,6 +11,7 @@ class ApiService
 {
     private $client;
     private $projectId;
+    private array $currentIds = [];
     private const DEFAULT_ENDPOINT = 'https://api.vpnhood.com/api';
 
     /** MANAGER's API address: the addon's API Address, or VpnHood! MANAGER's own when it is empty. */
@@ -76,6 +77,47 @@ class ApiService
     public function getAccessTokenGroups(): array{
         $accessTokenGroups = ($this->client)("/projects/{$this->projectId}/access-key-groups", 'GET');
         return json_decode($accessTokenGroups);
+    }
+
+    /**
+     * The id the access manager's lists give now for one saved here. They gave numbers before they gave GUIDs, and the
+     * access manager still answers to a number it gave; any other id, and a number it does not know, stay as they are.
+     */
+    public function currentAccessTokenProfileId(string $savedId): string
+    {
+        return $this->currentId('access-key-profiles', 'accessTokenProfileId', $savedId);
+    }
+
+    /** As currentAccessTokenProfileId, for a group. */
+    public function currentAccessTokenGroupId(string $savedId): string
+    {
+        return $this->currentId('access-key-groups', 'accessTokenGroupId', $savedId);
+    }
+
+    /** As currentAccessTokenProfileId, for a brand. */
+    public function currentBrandId(string $savedId): string
+    {
+        return $this->currentId('brands', 'brandId', $savedId);
+    }
+
+    private function currentId(string $path, string $property, string $savedId): string
+    {
+        if (!ctype_digit($savedId)) {
+            return $savedId;
+        }
+        if (!isset($this->currentIds[$path][$savedId])) {
+            try {
+                $item = json_decode(($this->client)("/projects/{$this->projectId}/{$path}/{$savedId}", 'GET'),
+                    false, 512, JSON_THROW_ON_ERROR);
+            } catch (Exception $e) {
+                if ($e->getCode() !== 404) {
+                    throw $e;
+                }
+                $item = null;
+            }
+            $this->currentIds[$path][$savedId] = (string) ($item->$property ?? $savedId);
+        }
+        return $this->currentIds[$path][$savedId];
     }
 
     public function getBrands(): array{

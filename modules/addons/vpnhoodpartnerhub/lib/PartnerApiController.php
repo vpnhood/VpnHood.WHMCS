@@ -117,7 +117,8 @@ class PartnerApiController
     }
 
     /**
-     * Advertise the partner's current grants, excluding brands the access manager no longer has.
+     * Advertise the partner's current grants, excluding brands the access manager no longer has. A brand keeps the id it
+     * was granted by: the partner's products have it saved and are matched with this list by it.
      */
     private function getBrands(): array
     {
@@ -125,16 +126,21 @@ class PartnerApiController
         $defaultBrandId = $catalog['defaultBrandId'];
         $names = $catalog['names'];
         $brands = [];
+        $grantedDefaultId = null;
         if ($defaultBrandId !== null) {
             foreach ($this->repo->partnerBrandIds((int) $this->partner['id']) as $brandId) {
-                if (isset($names[$brandId])) {
-                    $brands[] = ['brandId' => $brandId, 'name' => $names[$brandId]];
+                $currentId = $this->repo->currentBrandId($brandId);
+                if (isset($names[$currentId])) {
+                    $brands[] = ['brandId' => $brandId, 'name' => $names[$currentId]];
+                }
+                if ($currentId === $defaultBrandId) {
+                    $grantedDefaultId = $brandId;
                 }
             }
         }
         return [
             'ownBrandName' => $defaultBrandId === null ? $this->repo->settings()['ownBrandName'] : $names[$defaultBrandId],
-            'defaultBrandId' => $defaultBrandId,
+            'defaultBrandId' => $grantedDefaultId ?? $defaultBrandId,
             'brands' => $brands,
         ];
     }

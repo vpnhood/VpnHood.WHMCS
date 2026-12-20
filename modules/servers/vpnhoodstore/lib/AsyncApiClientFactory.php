@@ -68,7 +68,7 @@ class AsyncApiClientFactory
             }
 
             if ($httpCode < 200 || $httpCode >= 300) {
-                throw new Exception('HTTP Error: ' . $httpCode . ' - ' . $response);
+                throw new Exception('HTTP Error: ' . $httpCode . ' - ' . $response, $httpCode);
             }
 
             curl_close($ch);

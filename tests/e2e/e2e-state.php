@@ -27,7 +27,9 @@
  * `reseller-client <on|off>` puts the client into that client group or into none. `clean` undoes both:
  * the settings found are kept beside this script until then, so an aborted run is undone by the next.
  *
- * Usage: E2E_CLIENT_PASSWORD=… php e2e-state.php <clean|onetime-key|renewing|bulk|paid-key|service-state <id>|held-client|verify-token <email>|drop-verify-clients|ticket-ip-setting <on|off|unset>|newest-ticket|drop-tickets|restrict-group|reseller-client <on|off>>
+ * `store-products` prints every vpnhoodstore product's id and saved module settings.
+ *
+ * Usage: E2E_CLIENT_PASSWORD=… php e2e-state.php <clean|onetime-key|renewing|bulk|paid-key|service-state <id>|held-client|verify-token <email>|drop-verify-clients|ticket-ip-setting <on|off|unset>|newest-ticket|drop-tickets|restrict-group|reseller-client <on|off>|store-products>
  */
 
 /**
@@ -247,6 +249,12 @@ switch ($scenario) {
         $clientGroupId = ($argv[2] ?? '') === 'on' ? (int) restrictionSettings()['AllowedClientGroups'] : 0;
         Capsule::table('tblclients')->where('id', $clientId)->update(['groupid' => $clientGroupId]);
         echo json_encode(['clientId' => $clientId, 'clientGroupId' => $clientGroupId]) . "\n";
+        break;
+
+    case 'store-products':
+        $columns = array_map(fn ($i) => "configoption$i", range(1, 6));
+        echo json_encode(Capsule::table('tblproducts')->where('servertype', 'vpnhoodstore')->orderBy('id')
+            ->get(['id', ...$columns])->all()) . "\n";
         break;
 
     case 'ticket-ip-setting':

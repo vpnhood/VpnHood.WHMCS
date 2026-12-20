@@ -1159,11 +1159,11 @@ class PurchaseProcessor
         if ($purchased === $requested) {
             return true;
         }
-        if ($purchased !== null && $requested !== null) {
-            return false;
-        }
         // Historical purchases and legacy requests spell the project's default as null.
-        return ($purchased ?? $requested) === $this->repo->brandCatalog()['defaultBrandId'];
+        $currentId = fn (?string $brandId): ?string => $brandId !== null
+            ? $this->repo->currentBrandId($brandId)
+            : $this->repo->brandCatalog()['defaultBrandId'];
+        return $currentId($purchased) === $currentId($requested);
     }
 
     /** Check permission and Manager's current catalog before a new order or credit charge. */
@@ -1179,7 +1179,7 @@ class PurchaseProcessor
         if ($catalog['defaultBrandId'] === null) {
             throw new ApiException('The access manager has no default brand.', 503, 'brands_unavailable');
         }
-        $brandId ??= $catalog['defaultBrandId'];
+        $brandId = $this->repo->currentBrandId($brandId ?? $catalog['defaultBrandId']);
         // A revoked or unknown brand gets the same response as another partner's.
         if (!isset($catalog['names'][$brandId]) || !$this->repo->partnerHasBrand($this->partnerId(), $brandId)) {
             throw new ApiException('This brand is not available to this partner.', 403, 'brand_rejected');

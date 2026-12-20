@@ -29,5 +29,6 @@ echo "== Running the unit tests with the dev box's PHP"
 scp -i "$SSH_KEY" -q "$REPO_ROOT/modules/addons/vpnhoodpartnerhub/lib/RefundPolicy.php" "$SCRIPT_DIR/refund-policy.test.php" \
   "$REPO_ROOT/modules/addons/vpnhoodpartnerhub/lib/RenewalPolicy.php" "$SCRIPT_DIR/renewal-policy.test.php" \
   "$REPO_ROOT/modules/addons/vpnhoodpartnerhub/lib/LowCreditAlert.php" "$REPO_ROOT/modules/addons/vpnhoodpartnerhub/lib/LocalApi.php" \
-  "$SCRIPT_DIR/low-credit-alert.test.php" "$SSH_HOST":tmp/vhunit/
-"${SSH[@]}" 'cd ~/tmp/vhunit; rc=0; php refund-policy.test.php RefundPolicy.php || rc=1; php renewal-policy.test.php RenewalPolicy.php || rc=1; php low-credit-alert.test.php LowCreditAlert.php || rc=1; rm -rf ~/tmp/vhunit; exit $rc'
+  "$SCRIPT_DIR/low-credit-alert.test.php" "$SCRIPT_DIR/saved-ids.test.php" "$SSH_HOST":tmp/vhunit/
+scp -i "$SSH_KEY" -qr "$REPO_ROOT/modules" "$SSH_HOST":tmp/vhunit/
+"${SSH[@]}" 'cd ~/tmp/vhunit; rc=0; php refund-policy.test.php RefundPolicy.php || rc=1; php renewal-policy.test.php RenewalPolicy.php || rc=1; php low-credit-alert.test.php LowCreditAlert.php || rc=1; php saved-ids.test.php modules || rc=1; rm -rf ~/tmp/vhunit; exit $rc'

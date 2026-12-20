@@ -21,7 +21,8 @@ Playwright-driven scripts against the dev WHMCS, which `<Vh root>/.user/whmcs/de
   with Clear Ticket IP Addresses off (WHMCS keeps the IP and shows it) and on (none kept, none
   shown). `restricted-group` opens a restricted product group's page as a visitor, a customer and a
   reseller, and asks WHMCS's feeds for its products; it sets the two restriction settings for its run
-  and puts them back.
+  and puts them back. `product-settings` opens each store product's Module Settings, finds every saved id
+  selected, and saves one as it stands to see nothing change.
 
   A cart test must order a product whose group leaves at least one payment method, since
   WHMCS refuses an order whose product group disables every gateway.
