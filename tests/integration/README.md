@@ -131,7 +131,20 @@ which wipes the buyer's and reseller's earlier orders.
 Tests the Partner Connector against a local stand-in for the Hub on the dev WHMCS host.
 The 20 cases cover connection failures, gateway errors, interrupted responses, the
 60-second request budget, and which operations can be retried. The suite places no real
-orders. Set `PARTNER_REPO` to test a specific connector checkout.
+orders. Set `PARTNER_REPO` to test a specific connector checkout. Runs of different cases can go
+side by side.
+
+## connector-wait.test.sh
+
+**`connector-wait.test.sh [fake|cron]`** — a paid order the Hub did not answer is created again by
+the partner's cron, for 72 hours. Needs the connector deployed (`scripts/deploy-dev.sh partner`);
+removes the orders it places. `fake` checks every rule against the stand-in Hub: the end time stays
+that of the first failure, a run stops at the first service without an answer, "not yet" goes on
+waiting and "no" ends it, a refunded, cancelled or overdue service is left alone, the customer gets
+the welcome email, and the update puts an old install on WHMCS's hook list. `cron` runs WHMCS's own
+cron on one order through the real dev Hub. ⚠ `cron` spends reseller (test) credit and provisions a
+real token, terminated at the end. The dev box's own cron would order a service it finds waiting, so
+`fake` starts clear of its next run.
 
 ## refund.test.sh — partner refunds
 

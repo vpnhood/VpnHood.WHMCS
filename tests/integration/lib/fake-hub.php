@@ -1,13 +1,16 @@
 <?php
 /**
- * fake-hub.php — a stand-in for the Partner Hub, for connector-retry.test.sh. Runs ON the dev
- * server with the PHP CLI: `php fake-hub.php <port> <dir>`. Each connection takes the next step
+ * fake-hub.php — a stand-in for the Partner Hub, for connector-retry.test.sh and
+ * connector-wait.test.sh. Runs ON the dev server with the PHP CLI: `php fake-hub.php <port> <dir>`.
+ * Each connection takes the next step
  * of <dir>/plan.json (a JSON list; "ok" once it is empty), logs "<action> <step>" (and
  * " key=<idempotencyKey>" when the request has one) to <dir>/requests.log, and answers:
  *
- *   ok        the Hub's success envelope, advertising idempotency-v1
+ *   ok        the Hub's success envelope, advertising idempotency-v1; an order gets a made-up key
  *   ok-plain  the Hub's success envelope, advertising nothing (a Hub without idempotency-v1)
  *   hub503    the Hub's own error envelope with HTTP 503 (the Hub answered)
+ *   no-credit the Hub's refusal of an order the partner's credit does not cover
+ *   running   the Hub's "not yet": an earlier request with this key is still running there
  *   page503   an HTML page with HTTP 503 (a gateway, not the Hub)
  *   page403   an HTML page with HTTP 403 (a WAF block)
  *   mid503    the 503 page after 40 s (a retry still fits in the connector's 60 s)
@@ -93,7 +96,8 @@ function readRequestBody($connection): string
 function response(string $step, string $action): string
 {
     $features = "X-Vpnhood-Hub-Features: idempotency-v1\r\n";
-    $success = json_encode(['success' => true, 'data' => ['action' => $action]]);
+    $keys = $action === 'order' ? ['keys' => [['upstreamOrderId' => 990001, 'accessCode' => 'FAKE-HUB-CODE', 'accessTokenId' => 'fake']]] : [];
+    $success = json_encode(['success' => true, 'data' => ['action' => $action] + $keys]);
     switch ($step) {
         case 'ok':
             return httpResponse(200, 'application/json', $success, $features);
@@ -102,6 +106,12 @@ function response(string $step, string $action): string
         case 'hub503':
             return httpResponse(503, 'application/json',
                 json_encode(['success' => false, 'error' => 'The Hub is busy', 'code' => 'busy']), $features);
+        case 'no-credit':
+            return httpResponse(402, 'application/json',
+                json_encode(['success' => false, 'error' => 'Insufficient credit', 'code' => 'insufficient_credit']), $features);
+        case 'running':
+            return httpResponse(409, 'application/json',
+                json_encode(['success' => false, 'error' => 'Still being processed', 'code' => 'in_progress']), $features);
         case 'page503':
         case 'mid503':
         case 'late503':

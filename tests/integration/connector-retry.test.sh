@@ -6,6 +6,7 @@
 # and a run of connector-retry.test.php.
 #
 # Usage: ./connector-retry.test.sh [case ...]   (default: all)
+# Each run has its own folder on the dev box, so runs of different cases can go side by side.
 #
 # Env overrides: WHMCS_DEV_SSH_KEY, WHMCS_DEV_SSH_HOST, PARTNER_REPO (the connector to test,
 # default <Vh root>/VpnHood.WHMCS.Partner).
@@ -28,6 +29,7 @@ case "${SSH_HOST:-}" in *"$WHMCS_DEV_SSH_USER@"*) ;; *) echo "!! REFUSED: only $
 SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "$SSH_HOST")
 SCP=(scp -i "$SSH_KEY" -q)
 LIB="$PARTNER_REPO/modules/servers/vpnhoodpartner/lib"
+RUN="tmp/vhretry-$$-$RANDOM"
 
 # name | the fake Hub's plan | its address: http (the fake Hub, started now), late (the fake Hub,
 # started 1.5 s after the first attempt), none (nothing listens), https (the fake Hub, which answers
@@ -56,11 +58,11 @@ ALL_CASES=(
   'action-wins|["ok"]|http'
 )
 
-"${SSH[@]}" 'rm -rf ~/tmp/vhretry && mkdir -p ~/tmp/vhretry/lib ~/tmp/vhretry/connector'
-trap '"${SSH[@]}" "rm -rf ~/tmp/vhretry" || true' EXIT
-"${SCP[@]}" "$SCRIPT_DIR/lib/common.php" "$SCRIPT_DIR/lib/fake-hub.php" "$SSH_HOST":tmp/vhretry/lib/
-"${SCP[@]}" "$SCRIPT_DIR/connector-retry.test.php" "$SSH_HOST":tmp/vhretry/
-"${SCP[@]}" "$LIB/HubClient.php" "$LIB/HubApiException.php" "$SSH_HOST":tmp/vhretry/connector/
+"${SSH[@]}" "mkdir -p ~/$RUN/lib ~/$RUN/connector"
+trap '"${SSH[@]}" "rm -rf ~/$RUN" || true' EXIT
+"${SCP[@]}" "$SCRIPT_DIR/lib/common.php" "$SCRIPT_DIR/lib/fake-hub.php" "$SSH_HOST":"$RUN"/lib/
+"${SCP[@]}" "$SCRIPT_DIR/connector-retry.test.php" "$SSH_HOST":"$RUN"/
+"${SCP[@]}" "$LIB/HubClient.php" "$LIB/HubApiException.php" "$SSH_HOST":"$RUN"/connector/
 
 # a case asked for by a name that does not exist fails the run, rather than running nothing
 for wanted in "$@"; do
@@ -75,10 +77,10 @@ for entry in "${ALL_CASES[@]}"; do
   if [ $# -gt 0 ] && [[ " $* " != *" $name "* ]]; then continue; fi
   echo "== $name"
   # shellcheck disable=SC2016
-  "${SSH[@]}" "bash -s -- '$name' '$plan' '$start'" <<'REMOTE' || FAILED=1
+  "${SSH[@]}" "bash -s -- '$name' '$plan' '$start' '$RUN'" <<'REMOTE' || FAILED=1
 set -u
 name=$1 plan=$2 start=$3
-cd ~/tmp/vhretry
+cd ~/"$4"
 dir=$PWD/run-$name
 mkdir -p "$dir" && printf '%s' "$plan" > "$dir/plan.json"
 port=$((20000 + RANDOM % 10000))
